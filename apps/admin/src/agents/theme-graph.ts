@@ -681,7 +681,8 @@ const JUDGE_SYSTEM_PROMPT = `你是资深前端设计师与博客产品评审。
 - 其它无意义重复的 UI 模块（如两个相同的作者卡、重复的统计区）。
 - 同一页出现多个绑定同一批文章/最新文章的动态文章区块（例如既放了「最新文章」article-list，又放了「精选 featured-articles」或「归档/时间线」归档列表，渲染后都展示同一批文章）。每个页面应只有一个文章流区块；命中请在 layout/issues 给出「合并/删减重复文章区块」的建议并拉低 layout 与 visualPolish 分。
 - 固定/吸顶导航的留白：现行契约下顶部留白只由运行时写入的 var(--nav-clearance, 0px) 承担，骨架**不应**在 body 上写 padding-top: var(--nav-h)（--nav-h 只是导航自身高度的设计令牌）。若发现骨架仍用 --nav-h 承担顶部留白，请在 layout/issues 给出建议并扣分。
-- 重复卡片一致性：同一组文章卡片在**相同交互状态**下必须样式一致。若骨架用 :nth-child / :first-child / 直接子选择器给同类卡片设置不同的 font-size、color、padding、margin，或 :hover / :focus 里改动 font-size、line-height、letter-spacing、padding、margin、width、height、gap、display、position，以及 transform 里整卡 translateY 超过 4px，都会造成文字重排、卡片上浮后与相邻卡片错落（表现为「同组卡片长得不一样」），命中请在 layout/visualPolish 给出具体选择器与修改建议并扣分。同时检查卡片组是否等高（align-items:stretch + 卡片 height:100%）、尾部元素是否 margin-top:auto 贴底、标题/摘要是否用 -webkit-line-clamp 钳制行数；缺失会让长标题把标签顶到不同位置。
+- 重复卡片一致性：同一组文章卡片在**相同交互状态**下必须样式一致。若骨架用 :nth-child / :first-child / 直接子选择器给同类卡片设置不同的 font-size、color、padding、margin，或 :hover / :focus 里改动 font-size、line-height、letter-spacing、padding、margin、width、height、gap、display、position，以及 transform 里整卡 translateY 超过 4px，都会造成文字重排、卡片上浮后与相邻卡片错落（表现为「同组卡片长得不一样」），命中请在 layout/visualPolish 给出具体选择器与修改建议并扣分。等高（align-items:stretch + 卡片 height:100%）与尾部 margin-top:auto 贴底只适用于**没有封面插槽的普通网格**；本项目文章卡片走瀑布流，强求等高属于契约违反，命中请在 layout/issues 指出。标题/摘要仍要用 -webkit-line-clamp 钳制行数。
+- 文章卡片封面与瀑布流：卡片封面必须是 <img data-map="cover" alt="封面"> 数据插槽（不写 src、不要编造图片地址）；用纯 CSS 假封面（空 div + 渐变）会让后台上传的封面图永远不显示，命中请在 editability/layout 给出具体修改建议并扣分。列表容器应为 display:block + columns 多列，卡片 height:auto + break-inside:avoid；有封面与无封面的卡片高低错落是预期效果，不要当作「卡片不一致」扣分。
 每个维度的 issues 用具体可执行的修改建议填充（没有问题则为空数组），它们会被直接用于指导修订。`
 
 function buildJudgeInput(state: GraphState): string {

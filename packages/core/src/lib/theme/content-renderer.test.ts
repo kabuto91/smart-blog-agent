@@ -1318,6 +1318,48 @@ describe("renderContent 封面图渲染", () => {
     expect(out).toContain("真实文章B")
   })
 
+  it("瀑布流混合列表：封面 img 省略 src 也能填充，无封面卡片整块移除", () => {
+    // 存量主题与新生成主题都允许省略 src（避免后台静态预览显示破图），
+    // 渲染期按 data-map=cover 补上真实 URL；容器类名必须保持不变。
+    const html = `<section class="post-grid" data-content="article-list" data-content-type="dynamic-articles">
+      <article class="post-card">
+        <div class="card-cover"><img data-map="cover" alt="封面"></div>
+        <h3 class="post-title"><a data-map="link" href="#"><span data-map="title">模板标题</span></a></h3>
+      </article>
+    </section>`
+    const config: ContentConfig = {
+      "article-list": {
+        type: "dynamic-articles",
+        label: "article-list",
+        itemTemplate: `<article class="post-card">
+          <div class="card-cover"><img data-map="cover" alt="封面"></div>
+          <h3 class="post-title"><a data-map="link" href="#"><span data-map="title">模板标题</span></a></h3>
+        </article>`,
+        fieldMapping: { cover: "cover", link: "link", title: "title" },
+      },
+    }
+    const dynamicData = {
+      articles: [
+        { id: 1, title: "有封面", excerpt: "", date: "2026-01-01", category: "", slug: "with-cover", cover: "/api/uploads/cover.png" },
+        { id: 2, title: "无封面", excerpt: "", date: "2026-01-02", category: "", slug: "no-cover", cover: "" },
+      ],
+    }
+    const out = renderContent(html, config, dynamicData, undefined, {
+      pageSpecific: true,
+    })
+    const doc = new JSDOM(out).window.document
+    const list = doc.querySelector("section.post-grid")
+    expect(list).not.toBeNull()
+    expect(list?.getAttribute("data-content-type")).toBe("dynamic-articles")
+    expect(list?.querySelectorAll(".post-card").length).toBe(2)
+    const imgs = doc.querySelectorAll(".post-card img[data-map='cover']")
+    expect(imgs.length).toBe(1)
+    expect(imgs[0].getAttribute("src")).toBe("/api/uploads/cover.png")
+    expect(imgs[0].getAttribute("alt")).toBe("封面")
+    // 无封面那张卡片的封面块（含空包装）被整体移除，只留文字
+    expect(doc.querySelectorAll(".card-cover").length).toBe(1)
+  })
+
   it("data-map=link 标在卡片容器上时，用 display:contents 的 <a> 包裹整卡使其可点击", () => {
     const html = `<section data-content="article-list" data-content-type="dynamic-articles">
       <article class="post-card" data-map="link">

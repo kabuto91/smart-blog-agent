@@ -354,15 +354,21 @@ function checkCardConsistency(css: string, warnings: string[]): void {
     .join("\n")
   if (!cardBodies.trim()) return
 
+  // 瀑布流按内容高度错落，「等高 / 尾部贴底」是普通网格的要求，
+  // 在 columns 布局下强求反而会诱导 LLM 把卡片拉平、破坏封面契约。
+  const masonry =
+    hasMasonryColumns(css) || /break-inside\s*:\s*avoid/i.test(css)
   const missing: string[] = []
-  if (
-    !/align-items\s*:\s*stretch/i.test(css) &&
-    !/height\s*:\s*100%/i.test(cardBodies)
-  ) {
-    missing.push("等高（align-items:stretch / 卡片 height:100%）")
-  }
-  if (!/margin-top\s*:\s*auto/i.test(cardBodies)) {
-    missing.push("尾部元素贴底（margin-top:auto）")
+  if (!masonry) {
+    if (
+      !/align-items\s*:\s*stretch/i.test(css) &&
+      !/height\s*:\s*100%/i.test(cardBodies)
+    ) {
+      missing.push("等高（align-items:stretch / 卡片 height:100%）")
+    }
+    if (!/margin-top\s*:\s*auto/i.test(cardBodies)) {
+      missing.push("尾部元素贴底（margin-top:auto）")
+    }
   }
   if (!/(?:-webkit-)?line-clamp/i.test(cardBodies)) {
     missing.push("标题/摘要行数钳制（-webkit-line-clamp）")
@@ -371,6 +377,82 @@ function checkCardConsistency(css: string, warnings: string[]): void {
   warnings.push(
     `重复卡片对齐稳定性不足，缺少：${missing.join("、")}。标题/摘要长短不一时，同行卡片内容会上下错位`
   )
+}
+
+/** 骨架是否已采用多列瀑布流（columns / column-count / column-width）。 */
+function hasMasonryColumns(css: string): boolean {
+  return /(?:^|[;{])\s*(?:columns|column-count|column-width)\s*:/im.test(css)
+}
+
+/** 文章卡片封面容器类（card-cover / post-thumb 等），用于识别纯 CSS 假封面。 */
+const COVER_BLOCK_CLASS_RE =
+  /(?:^|[-_])(?:cover|thumb|thumbnail|hero-image|image-wrap)(?:$|[-_])/i
+
+/**
+ * 封面契约（页面级 error）：文章列表模板里出现封面类容器时，必须内含
+ * <img data-map="cover"> 数据插槽。纯 CSS 假封面会让真实封面图永远无法显示，
+ * 且渲染器不会为它注入兜底 —— 这类问题必须定向重生成该页。
+ */
+function checkArticleCoverSlots(
+  pages: Record<string, string>,
+  pageIssues: Record<string, string[]>
+): void {
+  for (const [type, html] of Object.entries(pages)) {
+    if (!html) continue
+    const doc = new JSDOM(html).window.document
+    for (const list of Array.from(
+      doc.querySelectorAll('[data-content-type="dynamic-articles"]')
+    )) {
+      const template =
+        list.querySelector<Element>("article, li") ?? list.firstElementChild
+      if (!template) continue
+      if (template.querySelector('img[data-map="cover"]')) continue
+      const fake = Array.from(
+        template.querySelectorAll<Element>("[class]")
+      ).find((el) =>
+        COVER_BLOCK_CLASS_RE.test(el.getAttribute("class") ?? "")
+      )
+      if (!fake) continue
+      ;(pageIssues[type] ??= []).push(
+        `文章卡片封面块（.${fake.className
+          .trim()
+          .split(/\s+/)
+          .join(" .")}）是纯 CSS 假封面：必须改成内嵌 <img data-map="cover" alt="封面"> 数据插槽（不要写 src），否则后台上传的封面图永远显示不出来；无封面时渲染器会连同空封面块一起移除，卡片不会塌陷`
+      )
+      break
+    }
+  }
+}
+
+/**
+ * 瀑布流契约（骨架级 error）：页面一旦用了 <img data-map="cover">，
+ * 骨架 CSS 必须提供多列容器与不可拆列的卡片，否则带图卡片会被等高网格拉平
+ * 或在分栏处被拦腰截断。骨架级问题会触发骨架重建。
+ */
+function checkMasonryContract(
+  css: string,
+  pages: Record<string, string>,
+  skeletonIssues: string[]
+): void {
+  const usesCoverImg = Object.values(pages).some(
+    (html) => html && /<img\b[^>]*data-map=["']cover["']/i.test(html)
+  )
+  if (!usesCoverImg) return
+
+  if (!hasMasonryColumns(css)) {
+    skeletonIssues.push(
+      '文章卡片已使用 <img data-map="cover">，但骨架 CSS 没有多列瀑布流容器：请给列表容器写 display:block + columns:280px + column-gap，让有封面/无封面卡片自然错落；固定 grid + align-items:stretch 会把带图卡片拉平'
+    )
+  }
+  const cardBodies = parseRuleBlocks(css)
+    .filter((b) => b.selectors.some((s) => CARD_SELECTOR_RE.test(s)))
+    .map((b) => b.body)
+    .join("\n")
+  if (!/break-inside\s*:\s*avoid/i.test(cardBodies)) {
+    skeletonIssues.push(
+      "瀑布流卡片缺 break-inside:avoid：封面卡片会在分栏处被拆成两半，请给卡片容器补 break-inside:avoid + height:auto + margin-bottom"
+    )
+  }
 }
 
 /** 检查响应式断点（warn）。 */
@@ -528,6 +610,7 @@ export function analyzeSkeletonStyles(
     checkHover(css, skeletonIssues, warnings)
     checkCardPositionStyles(css, skeletonIssues)
     checkCardConsistency(css, warnings)
+    checkMasonryContract(css, pages, skeletonIssues)
     checkContentWidth(css, skeletonIssues, warnings)
     checkMediaQueries(css, warnings)
     checkTypography(css, warnings)
@@ -586,6 +669,10 @@ export function analyzeSkeletonStyles(
       }
     }
   }
+
+  // 封面契约是「页面模板结构」问题，须能定向重生成对应页面，
+  // 因此归到 pageIssues（error）而非骨架级，避免为一张卡片整树重建骨架。
+  checkArticleCoverSlots(pages, pageIssues)
 
   return { skeletonIssues, warnings, pageIssues }
 }

@@ -148,16 +148,18 @@ export function rollDesignSeeds(): DesignSeeds {
   }
 }
 
-/** 通用图片规则：除作者头像外，禁止任何图片素材，一律用纯 CSS 视觉手段完成设计。 */
+/** 通用图片规则：只允许「作者头像」与「文章封面数据插槽」两类 <img>，其余一律纯 CSS。 */
 const IMAGE_RULE = `【图片规则】
 本主题禁止使用任何图片素材（包括外部图片 URL 或编造的图片地址），一律以纯排版、色彩、几何图形、渐变、纹理等 CSS 视觉手段完成设计。
-唯一允许的例外是作者头像占位（渲染期自动注入选中的头像 URL）。
+唯二例外：
+1. 作者头像占位（渲染期自动注入选中的头像 URL）；
+2. 文章卡片封面数据插槽 <img data-map="cover" alt="封面">（不写 src 或 src=""）——它是数据占位而非图片素材：渲染期有封面时自动填入真实图片 URL，无封面时连同外层封面块一起被移除、卡片自然退回纯文字。禁止给它编造 src，也禁止用纯 CSS 假封面代替它（那样真实封面永远无法显示）。
 
 ${AVATAR_MARKUP_RULE}`
 
 /** 动态文章列表的数据绑定规则（首页/列表页共用）。 */
 const DYNAMIC_ARTICLES_RULE = `- 文章列表区域用 <section data-content="article-list" data-content-type="dynamic-articles"> 包裹；
-- 动态区的首个子元素是单个列表项模板（<li> 或 <article>），模板内用 data-map 标记 title、excerpt、date、category、link 等字段；
+- 动态区的首个子元素是单个列表项模板（<li> 或 <article>），模板内用 data-map 标记 title、excerpt、date、category、link、cover 等字段（cover 必须是 <img data-map="cover"> 数据插槽）；
 - 模板项内的每个字段必须填一句完整的示例文案（标题、摘要、日期各写一句），用于主题预览时完整呈现；渲染时会被真实文章数据整条替换，不会出现在线上页面；
 - 模板外的静态结构（标题、容器、按钮等）放在模板项同级位置，不要包在模板项里面；
 - 除模板项外不要再手写其它示例条目，那些都会被清除并替换为真实数据。`
@@ -172,10 +174,10 @@ const DYNAMIC_ARTICLES_RULE = `- 文章列表区域用 <section data-content="ar
  */
 const CARD_LAYOUT_CONTRACT = `【重复卡片一致性契约】（文章卡片、列表项等同类重复单元必须全部遵守）
 - 同组卡片必须结构、类名、字号、颜色、间距完全一致；**禁止**用 :nth-child / :first-child / :last-child / 直接子选择器 (>) 给同类卡片设置不同的 font-size、color、padding、margin、width、height。渲染期会为每张卡片包裹一层链接，位置选择器会失效或错配，导致同组卡片样式不一致。差异化只允许用在**不改变布局与文字样式**的装饰性伪元素（::before/::after 的几何纹理）上。
-- 卡片组必须等高：网格容器用 align-items:stretch；卡片本体 display:flex + flex-direction:column + height:100%；卡片底部的标签/按钮/日期等尾部元素用 margin-top:auto 贴底，保证标题长短不同时同行卡片仍然对齐。
+- 卡片组用瀑布流而非强制等高：列表容器 display:block + columns:280px（列数随宽度自适应）+ column-gap；卡片 height:auto + break-inside:avoid + margin-bottom 作为列间距。**禁止** align-items:stretch / 卡片 height:100% 强制拉平——有封面与无封面的卡片本来就应高低错落。卡片内部仍用 display:flex + flex-direction:column，底部标签/日期用 margin-top:auto 贴底，保证单卡内部层次稳定。
 - 标题与摘要必须钳制行数：标题 -webkit-line-clamp:2、摘要 -webkit-line-clamp:3，并配套 display:-webkit-box、-webkit-box-orient:vertical、overflow:hidden，避免长标题把卡片内容顶歪、标签上下错位。
 - **hover / focus / 过渡态禁止改变任何影响布局的属性**：font-size、line-height、letter-spacing、padding、margin、width、height、gap、display、position 一律不允许；只允许 color、background-color、border-color、box-shadow、opacity、text-shadow，以及不引起重排的 transform（卡片内部装饰元素的 scale 可用，整卡 translateY 不超过 4px）。禁止在 hover 里放大标题、加大内边距或大幅上浮卡片——这会造成文字重排、卡片与相邻卡片错落。
-- 卡片头图/封面一律用纯 CSS（渐变、几何、纹理）绘制，不要用 <img>：真实文章大多没有封面图，使用图片会让封面块在渲染期被整体移除，卡片高度塌陷、设计走样。`
+- 卡片封面必须是 <img data-map="cover" alt="封面"> 数据插槽（不写 src），外层容器可保留 CSS 渐变作图片加载前的兜底；渲染期有封面自动填 src、无封面连同空封面块一起移除。**禁止用纯 CSS 假封面占位**，否则后台上传的封面图永远显示不出来；也禁止给它编造图片地址。`
 
 /**
  * 正文区宽度契约：解决「内容只占左侧、右侧一大块空白」。
@@ -204,7 +206,7 @@ const DYNAMIC_CONTENT_RULE = `【动态内容识别规则】生成页面时，�
 一、动态列表（运行时会自动填充真实数据，禁止硬编码真实链接、禁止手写多条示例条目）：
 1. 文章类列表：任何「展示多篇文章 / 多个卡片 / 网格 / 日期+标题条目」的区块（如 热门文章、近期/最新文章、推荐阅读、文章卡片、文章网格、侧边栏「时间锚点/归档」日期列表）都归为此类，整块只用一个外层容器标记：
    <section data-content="article-list" data-content-type="dynamic-articles">
-     首个子元素是单个文章项模板（<article> 或 <li>），模板内用 data-map 标记 title、excerpt、date、category、link；**卡片头图/封面一律用纯 CSS（渐变、几何、纹理）绘制，禁止用 <img data-map="cover">**（真实文章大多没有封面图，用图片会让封面块在渲染期被整体移除，卡片高度塌陷、同组卡片参差不齐）；若卡片展示标签，用 <div data-map="tags"> 包裹标签芯片（内嵌的 <span class="tag"> 作为单个标签样式模板，渲染时会逐个填入真实标签）；模板项内各字段都要填一句示例文案（渲染时整条替换为真实数据，仅为预览完整）。
+     首个子元素是单个文章项模板（<article> 或 <li>），模板内用 data-map 标记 title、excerpt、date、category、link、cover；**卡片封面必须是 <img data-map="cover" alt="封面"> 数据插槽（不写 src），禁止用纯 CSS 假封面**（有封面时渲染期自动填真实 URL、无封面时连同空封面块一起移除，卡片高低错落由瀑布流承接）；若卡片展示标签，用 <div data-map="tags"> 包裹标签芯片（内嵌的 <span class="tag"> 作为单个标签样式模板，渲染时会逐个填入真实标签）；模板项内各字段都要填一句示例文案（渲染时整条替换为真实数据，仅为预览完整）。
    </section>
    切勿给每个文章项的标题/摘要/日期单独打 data-content="text"——整块就是一个动态列表。
    其中，「精选文章/编辑推荐」这类由后台手动挑选的区块，请改用 data-content="featured-articles"（同样 data-content-type="dynamic-articles"），其余文章列表/网格都用 data-content="article-list"。
@@ -352,7 +354,7 @@ ${spec.bodyPrompt}
 【设计原则】
 根据用户描述的风格和需求自由发挥，决定页面包含哪些区块、如何排布。区块组合没有固定模板，完全由你根据设计方向和用户偏好来组织。保持与骨架视觉语言一致，追求精致的设计感。
 
-【重复卡片结构要求】同一组文章卡片/列表项的 HTML 结构、类名必须完全一致（渲染期按真实数据克隆单个模板，不要手写多条结构不同的示例卡片）；标题、摘要、日期、标签各自放在独立元素里，便于骨架 CSS 用 -webkit-line-clamp 钳制行数、用 margin-top:auto 把尾部元素贴底；卡片头图用纯 CSS 装饰元素，不要用 <img>。完整约束见骨架的【重复卡片一致性契约】。
+【重复卡片结构要求】同一组文章卡片/列表项的 HTML 结构、类名必须完全一致（渲染期按真实数据克隆单个模板，不要手写多条结构不同的示例卡片）；标题、摘要、日期、标签各自放在独立元素里，便于骨架 CSS 用 -webkit-line-clamp 钳制行数、用 margin-top:auto 把尾部元素贴底；卡片封面必须是 <img data-map="cover" alt="封面"> 数据插槽（不写 src），禁止用纯 CSS 假封面或编造图片地址；卡片高度自适应、列表容器用 columns 瀑布流。完整约束见骨架的【重复卡片一致性契约】。
 
 ${imageSection}
 
@@ -472,7 +474,7 @@ export function buildPagePromptContext(
 - **不要复制布局的容器骨架**：正文只输出本页自己的内容块，不要再套一层与骨架同名的外层容器（如 .layout-grid / .content-area / .site-wrap 等布局容器）——重复的骨架会与布局叠加成两层栅格，正文被挤进窄列，同时还会多出一份导航；
 - 顶部不要自己写 fixed 导航的留白（padding-top/margin-top 让位导航），布局已通过 --nav-clearance 统一处理该间距；
 - 正文以单层结构组织，不要自建整份 fixed 宽度的全屏容器；不得使用固定 px/vw 的 width、min-width、max-width、height，也不得用固定 px 字号覆盖骨架（layout 与字号交给骨架设计变量），以免造成溢出或错乱；
-- 封面/头图占位类（如 post-cover 等）只能用于网格/多列卡片容器内，全宽列表卡片内不要放 16:9 大幅封面块；网格/多列卡片容器内的文章封面占位必须使用 <img data-map="cover">（有封面时自动填充 src、无封面时整块隐藏），且必须放在列表宿主容器内；
+- 封面/头图占位类（如 post-cover 等）只能用于网格/多列卡片容器内，全宽列表卡片内不要放 16:9 大幅封面块；网格/多列卡片容器内的文章封面占位必须使用 <img data-map="cover" alt="封面"> 数据插槽（不写 src：有封面时自动填充、无封面时连同空封面块一起隐藏），且必须放在列表宿主容器内；列表容器用 columns 瀑布流、卡片 height:auto + break-inside:avoid，禁止 align-items:stretch / height:100% 强制等高；
 - 不要把 section 间距类与 container 容器类叠加在同一元素上（两者的 padding 会互相覆盖，导致容器失去左右内边距）。`)
   return parts.join("\n\n")
 }

@@ -416,3 +416,93 @@ describe("头像占位与固定列网格审计", () => {
     expect(report.warnings.join(" ")).toContain("写死 3 列")
   })
 })
+
+describe("文章卡片封面与瀑布流契约", () => {
+  const MASONRY_CSS = `
+:root { --nav-h:64px; --bg:#f7f4ef; --main:#1a1a2e; --accent:#e5a83d; --radius:8px; }
+body { background:var(--bg); color:var(--main); font-family:Georgia,serif; transition:background .3s; }
+.post-grid { display:block; columns:280px; column-gap:20px; }
+.post-card { display:flex; flex-direction:column; height:auto; break-inside:avoid; margin-bottom:20px; }
+.post-card__title { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.post-card__tags { margin-top:auto; }
+.post-card:hover { color:var(--accent); box-shadow:0 4px 16px rgba(0,0,0,.12); }
+.card-cover img { display:block; width:100%; height:auto; object-fit:cover; }
+@media(max-width:768px) { .post-grid{columns:1} }
+`
+  const masonrySkeleton = (css = MASONRY_CSS) =>
+    `<!DOCTYPE html><html><head><style>${css}</style></head><body>
+<nav data-content="main-nav"><a href="/blog">首页</a></nav>
+<div data-page-host=""></div></body></html>`
+
+  const coverPage = (cover: string) =>
+    `<section class="post-grid" data-content="article-list" data-content-type="dynamic-articles">
+  <article class="post-card">${cover}
+    <div class="card-body"><h3 data-map="title">示例标题</h3><a href="#" data-map="link">查看</a></div>
+  </article>
+</section>`
+  const IMG_COVER = '<div class="card-cover"><img data-map="cover" alt="封面"></div>'
+  const FAKE_COVER = '<div class="card-cover"></div>'
+
+  it("纯 CSS 假封面（空 div + 渐变）→ 页面级 error", () => {
+    const report = analyzeSkeletonStyles(masonrySkeleton(), {
+      home: coverPage(FAKE_COVER),
+    })
+    expect(report.pageIssues.home?.join(" ")).toContain("纯 CSS 假封面")
+    expect(report.pageIssues.home?.join(" ")).toContain('data-map="cover"')
+  })
+
+  it("img 数据插槽 + 多列瀑布流骨架 → 不报封面/瀑布流 error", () => {
+    const report = analyzeSkeletonStyles(masonrySkeleton(), {
+      home: coverPage(IMG_COVER),
+    })
+    expect(report.pageIssues.home ?? []).toHaveLength(0)
+    expect(
+      report.skeletonIssues.filter(
+        (s) => s.includes("多列瀑布流容器") || s.includes("break-inside")
+      )
+    ).toHaveLength(0)
+  })
+
+  it("用了封面 img 但骨架仍是等高 grid → 骨架级 error（缺多列容器）", () => {
+    const report = analyzeSkeletonStyles(GOOD_SKELETON, {
+      home: coverPage(IMG_COVER),
+    })
+    expect(
+      report.skeletonIssues.some((s) => s.includes("多列瀑布流容器"))
+    ).toBe(true)
+    expect(
+      report.skeletonIssues.some((s) => s.includes("break-inside:avoid"))
+    ).toBe(true)
+  })
+
+  it("有多列但卡片缺 break-inside:avoid → 骨架级 error", () => {
+    const css = MASONRY_CSS.replace(" break-inside:avoid;", "")
+    const report = analyzeSkeletonStyles(masonrySkeleton(css), {
+      home: coverPage(IMG_COVER),
+    })
+    expect(
+      report.skeletonIssues.some((s) => s.includes("break-inside:avoid"))
+    ).toBe(true)
+  })
+
+  it("瀑布流下不要求等高/贴底，缺 margin-top:auto 也不误报对齐稳定性", () => {
+    const css = MASONRY_CSS.replace(
+      ".post-card__tags { margin-top:auto; }",
+      ".post-card__tags { color:#999; }"
+    )
+    const report = analyzeSkeletonStyles(masonrySkeleton(css))
+    expect(
+      report.warnings.some((w) => w.includes("对齐稳定性不足"))
+    ).toBe(false)
+  })
+
+  it("纯文字卡片列表（无封面类）不误报，也不触发瀑布流骨架检查", () => {
+    const page = `<section class="post-grid" data-content="article-list" data-content-type="dynamic-articles">
+      <article class="post-card"><h3 data-map="title">标题</h3></article></section>`
+    const report = analyzeSkeletonStyles(GOOD_SKELETON, { home: page })
+    expect(report.pageIssues.home?.join(" ") ?? "").not.toContain("假封面")
+    expect(
+      report.skeletonIssues.filter((s) => s.includes("多列瀑布流容器"))
+    ).toHaveLength(0)
+  })
+})
