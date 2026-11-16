@@ -111,3 +111,41 @@ describe("checkThemeIntegrity", () => {
     ).toBe(true)
   })
 })
+
+describe("动态文章列表渲染探针", () => {
+  it("正常列表模板被真实数据填充 → 不报渲染问题", () => {
+    const report = checkThemeIntegrity(GOOD_LAYOUT, { home: GOOD_PAGE })
+    expect(
+      report.issues.filter((i) => i.message.includes("文章列表"))
+    ).toHaveLength(0)
+  })
+
+  it("空的动态文章容器 → 渲染后为空 error", () => {
+    const page = `<section class="container">
+      <div class="article-list" data-content="article-list" data-content-type="dynamic-articles"></div>
+    </section>`
+    const report = checkThemeIntegrity(GOOD_LAYOUT, { home: page })
+    expect(
+      report.issues.some(
+        (i) => i.level === "error" && i.message.includes("文章列表渲染后为空")
+      )
+    ).toBe(true)
+  })
+
+  it("整块面板被当成列表项模板（多子元素无 data-map）→ 样例文案未被替换 error", () => {
+    const page = `<section class="container">
+      <div class="article-list" data-content="article-list" data-content-type="dynamic-articles">
+        <div class="panel"><h2>最新文章</h2><p>面板说明文案</p></div>
+      </div>
+    </section>`
+    const report = checkThemeIntegrity(GOOD_LAYOUT, { home: page })
+    expect(
+      report.issues.some(
+        (i) =>
+          i.level === "error" &&
+          (i.message.includes("未被真实文章数据替换") ||
+            i.message.includes("文章列表渲染后为空"))
+      )
+    ).toBe(true)
+  })
+})

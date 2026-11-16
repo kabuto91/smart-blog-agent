@@ -455,6 +455,108 @@ function checkMasonryContract(
   }
 }
 
+/**
+ * 卡片尺寸契约（骨架级 error）：
+ * 1. 文章卡片禁止用 min-height 强制拉伸成「一屏一卡」——无封面文章只剩一段文字时，
+ *    会被拉成占满整屏的空白高卡（真实案例：min-height: min(560px, 64vh)）。
+ * 2. 文章列表容器必须多列排布（columns 瀑布流 / grid auto-fill|minmax），
+ *    单列全宽纵列流会让每张卡占满整块屏幕。
+ * 卡片高度应由内容与封面图（aspect-ratio）自然决定。
+ */
+function checkArticleCardScale(
+  css: string,
+  pages: Record<string, string>,
+  skeletonIssues: string[]
+): void {
+  // 卡片模板类名：以动态文章列表模板实际用到的类为准，CARD_SELECTOR_RE 仅兜底
+  const cardClasses = new Set<string>()
+  const listClasses = new Set<string>()
+  for (const html of Object.values(pages)) {
+    if (!html) continue
+    const doc = new JSDOM(html).window.document
+    for (const list of Array.from(
+      doc.querySelectorAll('[data-content-type="dynamic-articles"]')
+    )) {
+      for (const cls of (list.getAttribute("class") ?? "").split(/\s+/)) {
+        if (cls) listClasses.add(cls)
+      }
+      const template =
+        list.querySelector<Element>("article, li, a") ?? list.firstElementChild
+      if (template) {
+        for (const cls of (template.getAttribute("class") ?? "").split(/\s+/)) {
+          if (cls) cardClasses.add(cls)
+        }
+        for (const el of Array.from(template.querySelectorAll<Element>("[class]"))) {
+          for (const cls of (el.getAttribute("class") ?? "").split(/\s+/)) {
+            if (cls) cardClasses.add(cls)
+          }
+        }
+      }
+    }
+  }
+
+  const blocks = parseRuleBlocks(css)
+  const stretchHits = new Set<string>()
+  for (const block of blocks) {
+    for (const sel of block.selectors) {
+      // 封面容器的 min-height 是图片兜底高度，不是卡片拉伸
+      if (COVER_BLOCK_CLASS_RE.test(sel.replace(/^\./, ""))) continue
+      const isCardSel =
+        Array.from(cardClasses).some((cls) =>
+          new RegExp(`\\.${cls}(?![\\w-])`).test(sel)
+        ) || CARD_SELECTOR_RE.test(sel)
+      if (!isCardSel) continue
+      const minH = lastDecl(block.body, "min-height")
+      if (!minH) continue
+      const px = minH.match(/(\d+(?:\.\d+)?)px/i)
+      const vh = /(\d+(?:\.\d+)?)v[hwm]/i.test(minH)
+      if (vh || (px && parseFloat(px[1]) >= 320)) {
+        stretchHits.add(`${sel} { min-height: ${minH} }`)
+      }
+    }
+  }
+  if (stretchHits.size > 0) {
+    skeletonIssues.push(
+      `文章卡片被 min-height 强制拉伸成一屏大卡（${Array.from(stretchHits)
+        .slice(0, 3)
+        .join("；")}）：卡片高度必须由内容/封面图自然决定，请删掉卡片上的 min-height（height:auto）——无封面文章会被拉成占满整屏的空白高卡`
+    )
+  }
+
+  // 列表容器必须多列：columns 瀑布流 / grid auto-fill|minmax。
+  // 单列全宽 + 封面插槽必撑成一屏大卡（封面 width:100% 按比例拉高）→ error；
+  // 单列 + 无封面的紧凑行式列表是合法设计（行矮、无拉伸），不拦。
+  const notMultiCol: string[] = []
+  for (const cls of listClasses) {
+    const body = blocks
+      .filter((b) =>
+        b.selectors.some((s) => new RegExp(`\\.${cls}(?![\\w-])`).test(s))
+      )
+      .map((b) => b.body)
+      .join("\n")
+    if (!body.trim()) continue
+    const masonry = /(?:^|[;{])\s*(?:columns|column-count|column-width)\s*:/im.test(body)
+    const autoGrid =
+      /grid-template-columns\s*:[^;]*(?:auto-fill|auto-fit|minmax)/i.test(body)
+    if (masonry || autoGrid) continue
+    const listHasCover = Object.values(pages).some(
+      (html) =>
+        html &&
+        new RegExp(
+          `class="[^"]*\\b${cls}\\b[^"]*"[^>]*data-content-type="dynamic-articles"`,
+          "i"
+        ).test(html) &&
+        /<img\b[^>]*data-map=["']cover["']/i.test(html)
+    )
+    if (listHasCover) notMultiCol.push(`.${cls}`)
+  }
+  if (notMultiCol.length > 0) {
+    skeletonIssues.push(
+      `文章列表容器（${notMultiCol.join(", ")}）是单列全宽排布却带封面插槽：全宽封面图会把卡片撑成一屏大卡，请改多列（display:block + columns:280px + column-gap 瀑布流，或 grid + repeat(auto-fill, minmax(280px, 1fr))），让带封面/无封面卡片自然错落`
+    )
+  }
+}
+
 /** 检查响应式断点（warn）。 */
 function checkMediaQueries(css: string, warnings: string[]): void {
   if (!/@media[^{]*\(/i.test(css)) {
@@ -611,6 +713,7 @@ export function analyzeSkeletonStyles(
     checkCardPositionStyles(css, skeletonIssues)
     checkCardConsistency(css, warnings)
     checkMasonryContract(css, pages, skeletonIssues)
+    checkArticleCardScale(css, pages, skeletonIssues)
     checkContentWidth(css, skeletonIssues, warnings)
     checkMediaQueries(css, warnings)
     checkTypography(css, warnings)

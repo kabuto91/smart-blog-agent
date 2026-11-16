@@ -104,7 +104,7 @@ export const DESIGN_SEED_POOLS = {
     "顶部导航 + 双栏（正文 + 侧边栏）",
     "左侧竖排导航 + 右侧内容",
     "杂志多栏网格（不等宽栏目穿插）",
-    "全宽卡片纵列流（一屏一卡）",
+    "多列卡片瀑布流（高低错落、一屏多卡）",
     "紧凑列表流（无卡片边框、分隔线分组）",
   ],
   palette: [
@@ -174,7 +174,8 @@ const DYNAMIC_ARTICLES_RULE = `- 文章列表区域用 <section data-content="ar
  */
 const CARD_LAYOUT_CONTRACT = `【重复卡片一致性契约】（文章卡片、列表项等同类重复单元必须全部遵守）
 - 同组卡片必须结构、类名、字号、颜色、间距完全一致；**禁止**用 :nth-child / :first-child / :last-child / 直接子选择器 (>) 给同类卡片设置不同的 font-size、color、padding、margin、width、height。渲染期会为每张卡片包裹一层链接，位置选择器会失效或错配，导致同组卡片样式不一致。差异化只允许用在**不改变布局与文字样式**的装饰性伪元素（::before/::after 的几何纹理）上。
-- 卡片组用瀑布流而非强制等高：列表容器 display:block + columns:280px（列数随宽度自适应）+ column-gap；卡片 height:auto + break-inside:avoid + margin-bottom 作为列间距。**禁止** align-items:stretch / 卡片 height:100% 强制拉平——有封面与无封面的卡片本来就应高低错落。卡片内部仍用 display:flex + flex-direction:column，底部标签/日期用 margin-top:auto 贴底，保证单卡内部层次稳定。
+- 卡片组用瀑布流而非强制等高：列表容器 display:block + columns:280px（列数随宽度自适应）+ column-gap，或 grid + repeat(auto-fill, minmax(280px, 1fr)) + align-items:start；卡片 height:auto + break-inside:avoid + margin-bottom 作为列间距。**禁止** align-items:stretch / 卡片 height:100% 强制拉平——有封面与无封面的卡片本来就应高低错落。卡片内部仍用 display:flex + flex-direction:column，底部标签/日期用 margin-top:auto 贴底，保证单卡内部层次稳定。
+- **卡片尺寸自然化（禁止一屏一卡）**：**禁止**给文章卡片设置 min-height（包括 min(560px, 64vh) 这类视口高拉伸）或固定 height，卡片高度必须由内容与封面图自然决定；**禁止**单列全宽纵列流（一屏一卡、左图右文横排 hero 大卡）——每张卡会占满整块屏幕，无封面的卡只剩一段文字时更是一大片空白。带封面的卡同样是「封面上、正文下」的小卡，只是自然高一点。列表必须多列小卡排布（列宽约 280px，列数随屏宽自适应）。
 - 标题与摘要必须钳制行数：标题 -webkit-line-clamp:2、摘要 -webkit-line-clamp:3，并配套 display:-webkit-box、-webkit-box-orient:vertical、overflow:hidden，避免长标题把卡片内容顶歪、标签上下错位。
 - **hover / focus / 过渡态禁止改变任何影响布局的属性**：font-size、line-height、letter-spacing、padding、margin、width、height、gap、display、position 一律不允许；只允许 color、background-color、border-color、box-shadow、opacity、text-shadow，以及不引起重排的 transform（卡片内部装饰元素的 scale 可用，整卡 translateY 不超过 4px）。禁止在 hover 里放大标题、加大内边距或大幅上浮卡片——这会造成文字重排、卡片与相邻卡片错落。
 - 卡片封面必须是 <img data-map="cover" alt="封面"> 数据插槽（不写 src），外层容器可保留 CSS 渐变作图片加载前的兜底；渲染期有封面自动填 src、无封面连同空封面块一起移除。**禁止用纯 CSS 假封面占位**，否则后台上传的封面图永远显示不出来；也禁止给它编造图片地址。`

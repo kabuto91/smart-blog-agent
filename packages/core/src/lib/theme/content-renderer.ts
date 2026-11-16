@@ -1476,7 +1476,12 @@ function renderListField(
   }
 
   template.remove()
-  for (const clone of clones) host.appendChild(clone)
+  // 兜底：removeSampleItems 会清掉容器里的样例卡片。若宿主恰好位于样例卡片
+  // 内部（如 `<a data-map="link"> > <article class="post-card">` 这种无 class 的
+  // 整卡链接模板），宿主会随样例卡片一起脱离文档；继续把克隆项追加到游离宿主
+  // 会让线上的整块文章列表变空。此时退回容器本身，保证文章始终可见。
+  const target = container.contains(host) ? host : container
+  for (const clone of clones) target.appendChild(clone)
 }
 
 const ITEM_TEMPLATE_TAGS = new Set([

@@ -506,3 +506,117 @@ body { background:var(--bg); color:var(--main); font-family:Georgia,serif; trans
     ).toHaveLength(0)
   })
 })
+
+describe("卡片尺寸与列表多列契约（禁止一屏一卡）", () => {
+  const listPage = `<section class="post-flow" data-content="article-list" data-content-type="dynamic-articles">
+    <article class="post-card"><h3 data-map="title">标题</h3><a href="#" data-map="link">查看</a></article>
+  </section>`
+
+  const flowSkeleton = (flowCss: string, cardCss: string) =>
+    `<!DOCTYPE html><html><head><style>
+:root { --nav-h:64px; --bg:#f7f4ef; --main:#1a1a2e; --accent:#e5a83d; --radius:8px; }
+body { background:var(--bg); color:var(--main); font-family:Georgia,serif; transition:background .3s; }
+${flowCss}
+${cardCss}
+@media(max-width:768px) { .post-flow{gap:12px} }
+</style></head><body>
+<nav data-content="main-nav"><a href="/blog">首页</a></nav>
+<div data-page-host=""></div></body></html>`
+
+  it("卡片 min-height 视口高拉伸（一屏一卡）→ 骨架 error", () => {
+    const report = analyzeSkeletonStyles(
+      flowSkeleton(
+        ".post-flow { display:block; columns:280px; column-gap:20px; }",
+        ".post-card { height:auto; break-inside:avoid; min-height:min(560px, 64vh); }"
+      ),
+      { home: listPage }
+    )
+    expect(
+      report.skeletonIssues.some((s) => s.includes("min-height 强制拉伸"))
+    ).toBe(true)
+    expect(report.skeletonIssues.join(" ")).toContain("min-height")
+  })
+
+  it("卡片 min-height: 560px 固定拉伸 → 骨架 error", () => {
+    const report = analyzeSkeletonStyles(
+      flowSkeleton(
+        ".post-flow { display:block; columns:280px; column-gap:20px; }",
+        ".post-card { height:auto; min-height:560px; }"
+      ),
+      { home: listPage }
+    )
+    expect(
+      report.skeletonIssues.some((s) => s.includes("min-height 强制拉伸"))
+    ).toBe(true)
+  })
+
+  it("封面容器的 min-height（图片兜底）不误报卡片拉伸", () => {
+    const report = analyzeSkeletonStyles(
+      flowSkeleton(
+        ".post-flow { display:block; columns:280px; column-gap:20px; }",
+        ".post-card { height:auto; break-inside:avoid; } .card-cover { min-height:168px; aspect-ratio:16/10; }"
+      ),
+      { home: listPage }
+    )
+    expect(
+      report.skeletonIssues.some((s) => s.includes("min-height 强制拉伸"))
+    ).toBe(false)
+  })
+
+  it("单列全宽容器 + 封面插槽 → 骨架 error（封面会撑成一屏大卡）", () => {
+    const coverPage = `<section class="post-flow" data-content="article-list" data-content-type="dynamic-articles">
+      <article class="post-card"><div class="card-cover"><img data-map="cover" alt="封面"></div><h3 data-map="title">标题</h3></article>
+    </section>`
+    const report = analyzeSkeletonStyles(
+      flowSkeleton(
+        ".post-flow { display:flex; flex-direction:column; gap:32px; }",
+        ".post-card { height:auto; display:flex; flex-direction:column; }"
+      ),
+      { home: coverPage }
+    )
+    expect(
+      report.skeletonIssues.some((s) => s.includes("单列全宽排布却带封面插槽"))
+    ).toBe(true)
+  })
+
+  it("单列紧凑行式列表（无封面插槽）→ 不报（合法设计）", () => {
+    const report = analyzeSkeletonStyles(
+      flowSkeleton(
+        ".post-flow { display:flex; flex-direction:column; gap:16px; }",
+        ".post-card { height:auto; padding:12px 0; border-bottom:1px solid #eee; }"
+      ),
+      { home: listPage }
+    )
+    expect(
+      report.skeletonIssues.some((s) => s.includes("单列全宽"))
+    ).toBe(false)
+  })
+
+  it("多列瀑布流 + height:auto → 不报尺寸问题", () => {
+    const report = analyzeSkeletonStyles(
+      flowSkeleton(
+        ".post-flow { display:block; columns:280px; column-gap:20px; }",
+        ".post-card { height:auto; break-inside:avoid; margin-bottom:20px; }"
+      ),
+      { home: listPage }
+    )
+    expect(
+      report.skeletonIssues.filter(
+        (s) => s.includes("min-height") || s.includes("单列全宽")
+      )
+    ).toHaveLength(0)
+  })
+
+  it("grid auto-fill minmax 多列容器 → 不报单列问题", () => {
+    const report = analyzeSkeletonStyles(
+      flowSkeleton(
+        ".post-flow { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px,1fr)); gap:20px; align-items:start; }",
+        ".post-card { height:auto; }"
+      ),
+      { home: listPage }
+    )
+    expect(
+      report.skeletonIssues.some((s) => s.includes("单列全宽"))
+    ).toBe(false)
+  })
+})

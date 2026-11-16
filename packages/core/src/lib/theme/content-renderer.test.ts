@@ -924,6 +924,53 @@ describe("renderContent 动态列表不重复整块面板", () => {
     expect(out).not.toContain("样例标题")
   })
 
+  it("整卡链接模板（<a> 包 <article>）且宿主落在样例卡片内时，仍渲染全部文章", () => {
+    // 复现线上「雨幕日志」主题：itemTemplate 根是无 class 的 <a data-map="link">，
+    // findDynamicListHost 会误取卡片内部的 <article class="post-card"> 当宿主；
+    // removeSampleItems 删样例卡时宿主随之脱离文档，曾导致整个文章列表变空。
+    const CARD = `<a data-map="link" href="#">
+      <article class="post-card">
+        <div class="card-cover"><img data-map="cover" alt="封面"></div>
+        <div class="card-body">
+          <h3 class="card-title" data-map="title">样例标题</h3>
+          <p class="card-excerpt" data-map="excerpt">样例摘要</p>
+          <div class="card-meta">
+            <time data-map="date">某个雨夜</time>
+            <div class="tag-list" data-map="tags"><span class="tag">夜雨</span></div>
+          </div>
+        </div>
+      </article>
+    </a>`
+    const config: ContentConfig = {
+      "article-list": {
+        type: "dynamic-articles",
+        label: "article-list",
+        itemTemplate: CARD,
+        fieldMapping: {
+          link: "link",
+          cover: "cover",
+          title: "title",
+          excerpt: "excerpt",
+          date: "date",
+          tags: "tags",
+        },
+      },
+    }
+    const html = `<section class="post-flow" data-content="article-list" data-content-type="dynamic-articles">${CARD}</section>`
+    const out = renderContent(html, config, dynamicData, undefined, {
+      pageSpecific: true,
+    })
+    const doc = new JSDOM(out).window.document
+    const section = doc.querySelector('[data-content="article-list"]')!
+    const links = section.querySelectorAll(":scope > a")
+    expect(section.querySelectorAll(":scope > a > article.post-card").length).toBe(2)
+    expect(links[0].getAttribute("href")).toBe("/blog/real-a")
+    expect(links[1].getAttribute("href")).toBe("/blog/real-b")
+    expect(out).toContain("真实文章A")
+    expect(out).toContain("真实文章B")
+    expect(out).not.toContain("样例标题")
+  })
+
   it("卡片模板内嵌分类标签组 ul 时仍是合法模板，克隆卡片平铺且字段齐全", () => {
     // 复现真实 bug：卡片内嵌 <ul class="tag-list"><li><span data-map="category">>
     // 曾导致 looksLikeItemTemplate 拒绝卡片模板 + findDynamicListHost 误取标签组 ul，

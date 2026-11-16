@@ -6,9 +6,11 @@ import {
   CLASS_BRIDGE_SOURCE_CLASSES,
 } from "@smart-blog/core/lib/theme/theme-splitter"
 import {
+  extractContentConfig,
   isDataDrivenNavHref,
   isNavLikeContainer,
 } from "@smart-blog/core/lib/theme/content-extractor"
+import { renderContent } from "@smart-blog/core/lib/theme/content-renderer"
 
 /**
  * 主题渲染后自检（Theme Integrity Check）。
@@ -118,6 +120,90 @@ function issue(
   message: string
 ): ThemeIntegrityIssue {
   return { level, scope, message }
+}
+
+/** 渲染探针的合成假文章（不依赖数据库）：验证模板能否被渲染器正确填充。 */
+const PROBE_ARTICLES = [1, 2, 3].map((i) => ({
+  id: `probe-${i}`,
+  title: `探针文章标题${i}`,
+  excerpt: `探针文章摘要${i}`,
+  date: "2026-01-01",
+  category: "探针分类",
+  slug: `probe-${i}`,
+  tags: ["探针标签"],
+  cover: i === 1 ? "/probe-cover.png" : "",
+}))
+
+/**
+ * 渲染探针：把合并产物喂给真实渲染器（合成假数据），检查文章列表能否被填充。
+ *
+ * 覆盖「模板形态怪异导致列表渲染为空 / 样例文案漏到线上」这类问题——
+ * 静态结构检查看不出渲染结果，等上线才发现文章列表整块消失就晚了。
+ * 报 error 级（走定向修订），不直接拒绝保存。
+ */
+function probeDynamicLists(
+  mergedHtml: string,
+  scope: string
+): ThemeIntegrityIssue[] {
+  const src = new JSDOM(mergedHtml).window.document
+  if (src.querySelectorAll('[data-content-type="dynamic-articles"]').length === 0) {
+    return []
+  }
+
+  const articles =
+    scope === "detail"
+      ? [{ ...PROBE_ARTICLES[0], contentHtml: "<p>探针正文</p>" }]
+      : PROBE_ARTICLES
+
+  let rendered: string
+  try {
+    const { contentConfig } = extractContentConfig(mergedHtml)
+    const pageType =
+      scope === "detail" ? "detail" : scope === "home" ? "home" : "list"
+    rendered = renderContent(
+      mergedHtml,
+      contentConfig,
+      { pageType, articles, categories: [], tags: [] },
+      undefined,
+      { pageSpecific: true }
+    )
+  } catch (e) {
+    return [
+      issue(
+        "error",
+        scope,
+        `动态内容渲染探针执行失败：${e instanceof Error ? e.message : "未知错误"}（渲染线上页面时会直接报错）`
+      ),
+    ]
+  }
+
+  const out: ThemeIntegrityIssue[] = []
+  const doc = new JSDOM(rendered).window.document
+  for (const list of Array.from(
+    doc.querySelectorAll('[data-content-type="dynamic-articles"]')
+  )) {
+    if (list.childElementCount === 0) {
+      out.push(
+        issue(
+          "error",
+          scope,
+          "文章列表渲染后为空：列表项模板无法被渲染器识别填充（模板须是容器首个子元素的单个列表项，data-map 标在 title/link 等字段元素上），线上文章列表会整块消失"
+        )
+      )
+      continue
+    }
+    // 渲染器填充后 data-map 属性会保留，判据是「内容是否被假数据替换」
+    if (!(list.textContent ?? "").includes(PROBE_ARTICLES[0].title)) {
+      out.push(
+        issue(
+          "error",
+          scope,
+          "文章列表渲染后仍显示模板样例文案、未被真实文章数据替换：列表项模板结构无法被识别（请整理为单个 <article>/<li>/<a> 列表项模板，不要把整块面板当成列表项），样例文案会漏到线上"
+        )
+      )
+    }
+  }
+  return out
 }
 
 /**
@@ -350,6 +436,9 @@ export function checkThemeIntegrity(
         )
       )
     }
+
+    // 渲染探针：动态文章列表必须能被真实渲染器填充出条目
+    issues.push(...probeDynamicLists(merged, type))
   }
 
   const blockers = issues.filter((i) => i.level === "blocker")
