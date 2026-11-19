@@ -27,6 +27,7 @@ import {
   extractCssFromLayout,
   stripStyleTags,
   collectElementClasses,
+  patchSkeletonCssDefects,
   type StyleAuditReport,
 } from "@/lib/theme/style-analyzer"
 import {
@@ -229,6 +230,20 @@ function messageText(msg: BaseMessage | undefined): string {
     : ""
 }
 
+/**
+ * 给只输出短 JSON 的调用（planner 设计简报、judge 评分）绑定 maxTokens：
+ * 限住输出长度可明显缩短这类调用的耗时；模型没跑飞时行为不变。
+ * 测试里的 mock LLM 可能没有 bind，缺失时原样返回。
+ */
+function bindMaxTokens(llm: BaseChatModel, maxTokens: number): BaseChatModel {
+  const withBind = llm as unknown as {
+    bind?: (kwargs: Record<string, unknown>) => unknown
+  }
+  return typeof withBind.bind === "function"
+    ? (withBind.bind({ maxTokens }) as BaseChatModel)
+    : llm
+}
+
 // ---------------------------------------------------------------------------
 // 节点
 // ---------------------------------------------------------------------------
@@ -302,7 +317,8 @@ async function generateDesignBrief(
     ),
   ]
   try {
-    const response = await llm.invoke(messages, { signal })
+    // 设计简报只输出一段 JSON：限住输出长度可显著缩短 planner 阶段耗时
+    const response = await bindMaxTokens(llm, 2048).invoke(messages, { signal })
     const text = messageText(response).trim()
     const fenced = text.match(/\{[\s\S]*\}/)
     const raw = fenced ? fenced[0] : text
@@ -483,7 +499,20 @@ function makeValidatorNode(ctx: NodeContext) {
     // 若只校验 activePages，state.validation 会出现空洞（旧结果被整体覆盖）。
     for (const pt of PAGE_TYPES) {
       const html = state.pages[pt]
-      if (!html) continue
+      // 空页面是致命缺陷：validatePageFragment 对空串不会报任何问题（没有内容可校验），
+      // 过去会让「LLM 输出为空」的页面一路通过校验、保存并激活，前台整页正文空白。
+      // 这里显式判失败，交给 computeRevisePlan 定向重生成该页。
+      if (!html || !html.trim()) {
+        validation[pt] = {
+          ok: false,
+          overlap: 0,
+          issues: ["页面正文为空：生成结果没有任何内容，必须重新生成"],
+        }
+        ctx.emitter?.warn(
+          `「${pageTypeLabel(pt)}」生成结果为空，触发定向重新生成`
+        )
+        continue
+      }
       const issue = validatePageFragment(
         sanitizePageFragment(html, layoutClasses),
         layoutClasses
@@ -520,6 +549,19 @@ function makeAuditNode(ctx: NodeContext) {
       if (state.pages[pt]) auditedPages[pt] = state.pages[pt]
     }
     const report = analyzeSkeletonStyles(state.layoutHtml, auditedPages)
+
+    // 可机械修复的骨架级 CSS 缺陷（缺多列容器/缺 break-inside）直接程序化修补，
+    // 不再让 LLM 整树重建骨架 —— 骨架重建会连带重生成三个页面，是修订放大耗时的主因。
+    const patched = patchSkeletonCssDefects(state.layoutHtml, auditedPages)
+    if (patched.fixed.length > 0) {
+      report.skeletonIssues = report.skeletonIssues.filter(
+        (s) => !patched.fixed.includes(s)
+      )
+      ctx.emitter?.warn(
+        `已自动修补骨架 CSS（${patched.fixed.length} 处确定性缺陷），跳过骨架重建`
+      )
+    }
+
     for (const w of report.warnings) {
       ctx.emitter?.warn(w)
     }
@@ -540,7 +582,14 @@ function makeAuditNode(ctx: NodeContext) {
       "done",
       errorCount > 0 ? `${errorCount} 处问题` : "全部通过"
     )
-    return { styleAudit: report, integrity }
+    return {
+      styleAudit: report,
+      integrity,
+      // 程序化补丁改过的骨架要落回 state，后续 gate/commit/评审读到的是修补版
+      ...(patched.layoutHtml !== state.layoutHtml
+        ? { layoutHtml: patched.layoutHtml }
+        : {}),
+    }
   }
 }
 
@@ -581,16 +630,19 @@ function computeRevisePlan(
     !state.iteration &&
     (state.styleAudit.skeletonIssues.length > 0 || integritySkeleton)
 
+  // 已有确定性问题（校验失败 / 页面审计 / 自检 error）就只定向修这些页面；
+  // 低分只在「没有任何确定性问题」时才允许全量重生成，避免「1 个页面有问题 +
+  // 总分低 → 三页全部重跑」。修订轮次与重跑范围是生成耗时的最大放大器。
+  const deterministicTargets = Array.from(
+    new Set([...failing, ...auditPages, ...integrityPages])
+  )
   const pageTargets = skeletonFix
     ? []  // 骨架重做会连带所有页面重建，无需单独发 page Sends
-    : Array.from(
-        new Set([
-          ...failing,
-          ...auditPages,
-          ...integrityPages,
-          ...(pageDimLow || totalLow ? state.activePages : []),
-        ])
-      )
+    : deterministicTargets.length > 0
+      ? deterministicTargets
+      : pageDimLow || totalLow
+        ? [...state.activePages]
+        : []
 
   return { skeletonFix, pageTargets }
 }
@@ -746,7 +798,8 @@ async function judgeQuality(
     new HumanMessage(buildJudgeInput(state)),
   ]
   try {
-    const response = await llm.invoke(messages, { signal })
+    // 评分只输出一个 JSON 对象：限住输出长度，避免评审环节无谓拖长
+    const response = await bindMaxTokens(llm, 4096).invoke(messages, { signal })
     const text = messageText(response).trim()
     const fenced = text.match(/\{[\s\S]*\}/)
     const raw = fenced ? fenced[0] : text
@@ -1089,8 +1142,9 @@ export async function createThemeGraph(
   }
 
   // LLM 调用节点的重试策略：瞬时网络抖动/超时在节点内自动重试，
-  // 避免直接失败走到需要 resume 的程度（指数退避，最多 3 次尝试）。
-  const llmRetry = { maxAttempts: 3, initialInterval: 500 } as const
+  // 避免直接失败走到需要 resume 的程度（指数退避，最多 2 次尝试）。
+  // 节点本身可能跑数分钟，重试次数过高会在故障时把尾延迟放大到不可接受。
+  const llmRetry = { maxAttempts: 2, initialInterval: 500 } as const
 
   const graph = new StateGraph(ThemeStateAnnotation)
     .addNode("planner", makePlannerNode(ctx))

@@ -140,8 +140,11 @@ export async function POST(request: Request) {
         })
         checkpointer = new MemorySaver()
       }
-      // 旧线程按数量回收（完成态线程需保留，供断线后"继续生成"重放结果）
-      await pruneThemeCheckpoints()
+      // 旧线程按数量回收（完成态线程需保留，供断线后"继续生成"重放结果）。
+      // 不在生成关键路径上等待：历史线程多时全表 GROUP BY + 串行 deleteThread
+      // 可能耗时数秒，不值得让每次生成都先付这笔开销。回收保留最近 20 个线程，
+      // 本次生成的 thread_id 是最新的，不会被并发回收误删。
+      void pruneThemeCheckpoints().catch(() => {})
       const graph = await createThemeGraph({
         checkpointer,
         emitter: {
@@ -285,6 +288,24 @@ export async function POST(request: Request) {
           send({
             type: "error",
             error: `主题未通过渲染后自检，已拒绝保存。请按下列问题调整后重新生成：\n${detail}`,
+            fatal: true,
+          })
+          close()
+          return
+        }
+
+        // 空页面守卫：生成结果里任一页为空就把本次生成判失败，不给前端下发 done/保存入口。
+        // 过去空串会原样下发，用户点"使用此主题"后前台整页正文空白。
+        const emptyPage = PAGE_TYPES.find((t) => !values.pages?.[t]?.trim())
+        if (emptyPage) {
+          const label: Record<string, string> = {
+            home: "首页",
+            list: "文章列表页",
+            detail: "文章详情页",
+          }
+          send({
+            type: "error",
+            error: `${label[emptyPage] ?? emptyPage}生成结果为空，本次生成失败，请重新生成`,
             fatal: true,
           })
           close()

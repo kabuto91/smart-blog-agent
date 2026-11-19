@@ -82,6 +82,15 @@ export async function PATCH(
     }
 
     if (body.pages && body.pages.length > 0) {
+      // 显式传 html 时不允许清空：后台 HTML 编辑器曾能把页面存成空串，
+      // 激活后前台整页正文空白。不传 html（只改 contentConfig）不受影响。
+      const emptied = body.pages.filter((p) => p.html !== undefined && !p.html?.trim())
+      if (emptied.length > 0) {
+        return Response.json(
+          { error: `页面内容不能为空：${emptied.map((p) => p.type).join("、")}` },
+          { status: 422 }
+        )
+      }
       for (const input of body.pages) {
         // 部分更新（如只传 contentConfig）时，与既有记录合并，避免清空 html/sortOrder
         const existing = theme.pages.find(

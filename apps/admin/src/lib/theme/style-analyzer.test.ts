@@ -4,6 +4,7 @@ import {
   extractCssFromLayout,
   stripStyleTags,
   collectElementClasses,
+  patchSkeletonCssDefects,
 } from "./style-analyzer"
 
 const GOOD_SKELETON = `<!DOCTYPE html><html><head><style>
@@ -504,6 +505,53 @@ body { background:var(--bg); color:var(--main); font-family:Georgia,serif; trans
     expect(
       report.skeletonIssues.filter((s) => s.includes("多列瀑布流容器"))
     ).toHaveLength(0)
+  })
+
+  it("程序化补丁：缺多列 + 缺 break-inside 直接补 CSS，修后不再报骨架级 error", () => {
+    const css = MASONRY_CSS.replace("columns:280px; column-gap:20px;", "")
+      .replace(" break-inside:avoid;", "")
+    const skeleton = masonrySkeleton(css)
+    const page = coverPage(IMG_COVER)
+    const patched = patchSkeletonCssDefects(skeleton, { home: page })
+    expect(patched.fixed.length).toBeGreaterThan(0)
+    expect(patched.layoutHtml).toContain("theme-patch")
+    expect(patched.layoutHtml).toContain("columns:280px")
+    expect(patched.layoutHtml).toContain("break-inside:avoid")
+    const report = analyzeSkeletonStyles(patched.layoutHtml, { home: page })
+    expect(
+      report.skeletonIssues.filter(
+        (s) => s.includes("多列瀑布流容器") || s.includes("break-inside")
+      )
+    ).toHaveLength(0)
+  })
+
+  it("程序化补丁：等高 grid 骨架（无 columns 声明）同样可补", () => {
+    const page = coverPage(IMG_COVER)
+    const patched = patchSkeletonCssDefects(GOOD_SKELETON, { home: page })
+    expect(patched.fixed.length).toBeGreaterThan(0)
+    const report = analyzeSkeletonStyles(patched.layoutHtml, { home: page })
+    expect(
+      report.skeletonIssues.filter(
+        (s) => s.includes("多列瀑布流容器") || s.includes("break-inside")
+      )
+    ).toHaveLength(0)
+  })
+
+  it("程序化补丁：页面无封面插槽时不注入补丁", () => {
+    const patched = patchSkeletonCssDefects(masonrySkeleton(), {
+      home: coverPage(FAKE_COVER),
+    })
+    expect(patched.fixed).toHaveLength(0)
+    expect(patched.layoutHtml).not.toContain("theme-patch")
+  })
+
+  it("程序化补丁：已合规骨架原样返回", () => {
+    const skeleton = masonrySkeleton()
+    const patched = patchSkeletonCssDefects(skeleton, {
+      home: coverPage(IMG_COVER),
+    })
+    expect(patched.fixed).toHaveLength(0)
+    expect(patched.layoutHtml).toBe(skeleton)
   })
 })
 

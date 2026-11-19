@@ -291,6 +291,101 @@ describe("createThemeGraph", () => {
     expect(res.integrity?.blockers?.length ?? 0).toBeGreaterThan(0)
   })
 
+  it("骨架缺瀑布流声明时走程序化 CSS 补丁，不整树重建骨架", async () => {
+    let skeletonCalls = 0
+    // 页面用封面 img 插槽，而 SKELETON 的 .article-list 是 grid、.post-card 无 break-inside
+    const COVER_HOME = `<section class="container" data-page-type="home">
+  <h2 class="section-title">近期文章</h2>
+  <div class="article-list" data-content="article-list" data-content-type="dynamic-articles">
+    <article class="post-card"><div class="card-cover"><img data-map="cover" alt="封面"></div><h3 data-map="title">示例</h3></article>
+  </div>
+</section>`
+    const invoke = async (messages: BaseMessage[]): Promise<AIMessage> => {
+      const sys = String(messages[0]?.content ?? "")
+      let text = ""
+      if (sys.includes("设计总监")) {
+        text = '{"style":"极简杂志","palette":"米白+黑","typography":"衬线","layout":"居中","image":"none","notes":""}'
+      } else if (sys.includes("任务分为两阶段")) {
+        skeletonCalls++
+        text = SKELETON
+      } else if (sys.includes("博客首页")) text = COVER_HOME
+      else if (sys.includes("文章列表页")) text = LIST
+      else if (sys.includes("文章详情页")) text = DETAIL
+      return new AIMessage({ content: text })
+    }
+    const llm = {
+      invoke,
+      bindTools: () => ({ invoke }),
+      bind: () => ({ invoke }),
+    } as unknown as BaseChatModel
+
+    const warns: string[] = []
+    const dbgEmitter: ThemeGraphEmitter = {
+      stage: (s) => stages.push(s),
+      tool: () => {},
+      warn: (m) => warns.push(m),
+    }
+    const graph = await createThemeGraph({
+      llm,
+      emitter: dbgEmitter,
+      judgeEnabled: false,
+      maxAttempts: 3,
+    })
+    const res = await graph.invoke(input(), {
+      configurable: { thread_id: "t-masonry-patch" },
+    })
+
+    // 补丁修掉确定性缺陷后不应触发骨架重建，也不应产生修订轮次
+    expect(skeletonCalls).toBe(1)
+    expect(res.reviseCount).toBe(0)
+    expect(stages).not.toContain("revise")
+    expect(
+      warns.some((w) => w.includes("已自动修补骨架 CSS"))
+    ).toBe(true)
+    expect(res.layoutHtml).toContain("theme-patch")
+    expect(res.layoutHtml).toContain("columns:280px")
+    expect(res.layoutHtml).toContain("break-inside:avoid")
+  })
+
+  it("页面生成为空时判失败，并定向重新生成该页", async () => {
+    let homeCalls = 0
+    const invoke = async (messages: BaseMessage[]): Promise<AIMessage> => {
+      const sys = String(messages[0]?.content ?? "")
+      let text = ""
+      if (sys.includes("设计总监")) {
+        text = '{"style":"极简杂志","palette":"米白+黑","typography":"衬线","layout":"居中","image":"none","notes":""}'
+      } else if (sys.includes("资深前端设计师")) {
+        text = '{"dimensions":{"briefMatch":{"score":90,"issues":[]},"visualPolish":{"score":90,"issues":[]},"typography":{"score":90,"issues":[]},"color":{"score":90,"issues":[]},"layout":{"score":90,"issues":[]},"editability":{"score":90,"issues":[]}},"reason":"合格"}'
+      } else if (sys.includes("任务分为两阶段")) text = SKELETON
+      else if (sys.includes("博客首页")) {
+        homeCalls++
+        text = homeCalls === 1 ? "" : HOME
+      } else if (sys.includes("文章列表页")) text = LIST
+      else if (sys.includes("文章详情页")) text = DETAIL
+      return new AIMessage({ content: text })
+    }
+    const llm = {
+      invoke,
+      bindTools: () => ({ invoke }),
+      bind: () => ({ invoke }),
+    } as unknown as BaseChatModel
+
+    const graph = await createThemeGraph({
+      llm,
+      emitter,
+      judgeEnabled: false,
+      maxAttempts: 2,
+    })
+    const res = await graph.invoke(input(), {
+      configurable: { thread_id: "t-empty-page" },
+    })
+
+    expect(homeCalls).toBe(2)
+    expect(res.reviseCount).toBe(1)
+    expect(res.pages.home).toContain("hero")
+    expect(res.rejected).toBe(false)
+  })
+
   it("迭代模式：已有骨架时仅重生成 targetPage", async () => {
     const graph = await createThemeGraph({
       llm: scriptedModel(),
@@ -315,6 +410,30 @@ describe("createThemeGraph", () => {
     expect(res.pages.home).not.toContain("old-home")
     expect(res.pages.list).toBe(LIST)
     expect(res.pages.detail).toBe(DETAIL)
+    expect(stages).not.toContain("skeleton")
+    expect(stages).not.toContain("planner")
+  })
+
+  it("迭代模式：快照只有骨架和目标页时，不因其它页缺失而全量重生成", async () => {
+    const graph = await createThemeGraph({
+      llm: scriptedModel(),
+      emitter,
+      judgeEnabled: false,
+      maxAttempts: 3,
+    })
+    const res = await graph.invoke(
+      input({
+        iteration: true,
+        targetPage: "home",
+        layoutHtml: SKELETON,
+        pages: {},
+      }),
+      { configurable: { thread_id: "t-iter-thin" } }
+    )
+
+    // 迭代模式只负责目标页；其它页未在快照里不应被误判为空而触发全量修订
+    expect(res.reviseCount).toBe(0)
+    expect(res.pages.home).toContain("hero")
     expect(stages).not.toContain("skeleton")
     expect(stages).not.toContain("planner")
   })

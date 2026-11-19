@@ -43,5 +43,9 @@ export async function createLLM(streaming = false) {
     apiKey,
     temperature: 0.7,
     streaming,
+    // 生成节点本身可能跑数分钟，SDK 层重试叠加上图节点的 retryPolicy 会把
+    // 一次超时放大成 3 倍尾延迟；这里把 SDK 重试收到 1 次、并给显式超时。
+    maxRetries: 1,
+    timeout: 300_000,
   })
 }

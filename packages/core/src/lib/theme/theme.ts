@@ -212,7 +212,31 @@ export async function updateTheme(
   return parseTheme(theme)
 }
 
+/** 激活前的最低完整性要求：首页/列表/详情三页必须存在且 HTML 非空。
+ * 空页面一旦激活就会出现「前台整页正文空白」，且不依赖生成管线（后台手工编辑、
+ * 导入数据都可能产生），因此把防线放在最接近副作用的 activate 上。 */
+export const ACTIVATION_REQUIRED_PAGES = ["home", "list", "detail"] as const
+
+export function assertThemeActivatable(
+  pages: { type: string; html: string }[]
+): void {
+  for (const type of ACTIVATION_REQUIRED_PAGES) {
+    const page = pages.find((p) => p.type === type)
+    if (!page?.html?.trim()) {
+      throw new Error(`主题缺少「${type}」页面内容，无法激活（前台会出现空白页）`)
+    }
+  }
+}
+
 export async function activateTheme(id: string): Promise<ThemeData> {
+  // 先校验再改 isActive：绝不能先把别的主题下掉、再发现新主题是坏的
+  const preflight = await prisma.theme.findUnique({
+    where: { id },
+    include: { pages: { select: { type: true, html: true } } },
+  })
+  if (!preflight) throw new Error("主题不存在")
+  assertThemeActivatable(preflight.pages)
+
   const theme = await prisma.$transaction(async (tx) => {
     await tx.theme.updateMany({
       where: { isActive: true },

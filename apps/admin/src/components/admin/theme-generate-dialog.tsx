@@ -946,7 +946,7 @@ export function ThemeGenerateDialog({
                       ? "bg-[#E5A83D] text-[#181A1E]"
                       : "text-[#6B7280] hover:bg-black/[0.04]"
                   }`}
-                  title="运行 AI 质量评审、可修订最多 2 轮，质量更高"
+                  title="运行 AI 质量评审、可修订最多 3 轮，质量更高"
                 >
                   质量优先
                 </button>
@@ -958,7 +958,7 @@ export function ThemeGenerateDialog({
                       ? "bg-[#E5A83D] text-[#181A1E]"
                       : "text-[#6B7280] hover:bg-black/[0.04]"
                   }`}
-                  title="跳过 AI 质量评审、修订最多 1 轮，节省约 40% token，适合快速探索"
+                  title="跳过 AI 质量评审、修订最多 2 轮，节省约 40% token，适合快速探索"
                 >
                   快速生成
                 </button>

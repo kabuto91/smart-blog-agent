@@ -379,9 +379,15 @@ function checkCardConsistency(css: string, warnings: string[]): void {
   )
 }
 
-/** 骨架是否已采用多列瀑布流（columns / column-count / column-width）。 */
+/** 骨架是否已采用多列瀑布流（columns / column-count / column-width）。
+ * 只看主样式：@media 里的 columns:1 之类降级规则不代表桌面端有多列容器，
+ * 拿它当依据会漏掉「桌面端仍是单列/等高网格」的真实缺陷。 */
 function hasMasonryColumns(css: string): boolean {
-  return /(?:^|[;{])\s*(?:columns|column-count|column-width)\s*:/im.test(css)
+  const mainCss = css.replace(
+    /@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/gi,
+    " "
+  )
+  return /(?:^|[;{])\s*(?:columns|column-count|column-width)\s*:/im.test(mainCss)
 }
 
 /** 文章卡片封面容器类（card-cover / post-thumb 等），用于识别纯 CSS 假封面。 */
@@ -424,6 +430,12 @@ function checkArticleCoverSlots(
   }
 }
 
+/** 瀑布流契约两条缺陷的 issue 文案（checkMasonryContract 与 patchSkeletonCssDefects 共用）。 */
+const MASONRY_COLUMNS_ISSUE =
+  '文章卡片已使用 <img data-map="cover">，但骨架 CSS 没有多列瀑布流容器：请给列表容器写 display:block + columns:280px + column-gap，让有封面/无封面卡片自然错落；固定 grid + align-items:stretch 会把带图卡片拉平'
+const MASONRY_BREAK_ISSUE =
+  "瀑布流卡片缺 break-inside:avoid：封面卡片会在分栏处被拆成两半，请给卡片容器补 break-inside:avoid + height:auto + margin-bottom"
+
 /**
  * 瀑布流契约（骨架级 error）：页面一旦用了 <img data-map="cover">，
  * 骨架 CSS 必须提供多列容器与不可拆列的卡片，否则带图卡片会被等高网格拉平
@@ -440,19 +452,145 @@ function checkMasonryContract(
   if (!usesCoverImg) return
 
   if (!hasMasonryColumns(css)) {
-    skeletonIssues.push(
-      '文章卡片已使用 <img data-map="cover">，但骨架 CSS 没有多列瀑布流容器：请给列表容器写 display:block + columns:280px + column-gap，让有封面/无封面卡片自然错落；固定 grid + align-items:stretch 会把带图卡片拉平'
-    )
+    skeletonIssues.push(MASONRY_COLUMNS_ISSUE)
   }
   const cardBodies = parseRuleBlocks(css)
     .filter((b) => b.selectors.some((s) => CARD_SELECTOR_RE.test(s)))
     .map((b) => b.body)
     .join("\n")
   if (!/break-inside\s*:\s*avoid/i.test(cardBodies)) {
-    skeletonIssues.push(
-      "瀑布流卡片缺 break-inside:avoid：封面卡片会在分栏处被拆成两半，请给卡片容器补 break-inside:avoid + height:auto + margin-bottom"
-    )
+    skeletonIssues.push(MASONRY_BREAK_ISSUE)
   }
+}
+
+export interface SkeletonPatchResult {
+  /** 修补后的完整骨架 HTML（无补丁时原样返回）。 */
+  layoutHtml: string
+  /** 已被程序化修复、无需再走骨架重建的 issue 文案。 */
+  fixed: string[]
+}
+
+/** 类名转 CSS 选择器（只做必要转义，避免类名里的特殊字符破坏规则）。 */
+function classToSelector(cls: string): string {
+  return `.${cls.replace(/[^a-zA-Z0-9_-]/g, (c) => `\\${c}`)}`
+}
+
+/** 收集页面里动态文章列表容器的选择器（补丁注入目标）。 */
+function collectListContainerSelectors(pages: Record<string, string>): string[] {
+  const sels = new Set<string>()
+  for (const html of Object.values(pages)) {
+    if (!html) continue
+    const doc = new JSDOM(html).window.document
+    for (const el of Array.from(
+      doc.querySelectorAll('[data-content-type="dynamic-articles"]')
+    )) {
+      const cls = (el.getAttribute("class") ?? "").trim().split(/\s+/).filter(Boolean)
+      if (cls.length > 0) sels.add(cls.map(classToSelector).join(""))
+      else sels.add('[data-content-type="dynamic-articles"]')
+    }
+  }
+  return Array.from(sels)
+}
+
+/** 收集文章卡片模板元素的选择器（补丁注入目标）。 */
+function collectCardSelectors(pages: Record<string, string>): string[] {
+  const sels = new Set<string>()
+  for (const html of Object.values(pages)) {
+    if (!html) continue
+    const doc = new JSDOM(html).window.document
+    for (const list of Array.from(
+      doc.querySelectorAll('[data-content-type="dynamic-articles"]')
+    )) {
+      const template =
+        list.querySelector<Element>("article, li") ?? list.firstElementChild
+      if (!template) continue
+      const cls = (template.getAttribute("class") ?? "").trim().split(/\s+/).filter(Boolean)
+      if (cls.length > 0) sels.add(classToSelector(cls[0]))
+    }
+  }
+  return Array.from(sels)
+}
+
+/**
+ * 把补丁 CSS 写入骨架的专用 <style data-theme-patch> 块。
+ *
+ * 必须用独立标记块而不是「追加到最后一个 <style>」：骨架已经过
+ * ensureLayoutContract，最后那个 <style> 是 data-theme-safety 安全层，
+ * 而 ensureLayoutContract 每次都会删掉重建安全层 —— 补丁挂在那里会被连带抹掉。
+ * 独立块不受安全层重建影响，且重复调用只更新内容（幂等）。
+ */
+function appendCssToLayout(layoutHtml: string, cssPatch: string): string {
+  const tag = `<style data-theme-patch>\n${cssPatch}\n</style>\n`
+  const existingRe = /<style\b[^>]*\bdata-theme-patch\b[^>]*>[\s\S]*?<\/style>\s*/i
+  if (existingRe.test(layoutHtml)) {
+    return layoutHtml.replace(existingRe, tag)
+  }
+  const headClose = layoutHtml.search(/<\/head>/i)
+  return headClose >= 0
+    ? layoutHtml.slice(0, headClose) + tag + layoutHtml.slice(headClose)
+    : tag + layoutHtml
+}
+
+/**
+ * 骨架级确定性 CSS 缺陷的程序化补丁。
+ *
+ * checkMasonryContract / checkArticleCardScale 发现的瀑布流类缺陷（缺多列容器、
+ * 缺 break-inside、单列全宽带封面）都是纯 CSS 层面、可机械修复的，没必要让 LLM
+ * 整树重建骨架并连带重生成三个页面 —— 实测那会把单次生成从约 4 分钟拉长到 13 分钟。
+ * 这里直接注入补丁规则修掉，并把「补丁后不再出现」的骨架级 issue 从列表中剔除；
+ * 只有真正需要重设计的骨架问题才走重建。
+ *
+ * 两条补丁都用 !important：目标是修正「缺声明」而非微调主题设计，且仅在确认
+ * 缺失时注入，避免与主题已有规则争夺特异性后修不掉缺陷。
+ */
+export function patchSkeletonCssDefects(
+  layoutHtml: string,
+  pages: Record<string, string> = {}
+): SkeletonPatchResult {
+  const css = extractCssFromLayout(layoutHtml)
+  const usesCoverImg = Object.values(pages).some(
+    (html) => html && /<img\b[^>]*data-map=["']cover["']/i.test(html)
+  )
+  if (!usesCoverImg) return { layoutHtml, fixed: [] }
+
+  const patches: string[] = []
+
+  if (!hasMasonryColumns(css)) {
+    const listSel = collectListContainerSelectors(pages)
+    if (listSel.length > 0) {
+      patches.push(
+        `/* theme-patch: 瀑布流多列容器（程序化修补，勿手工修改） */\n${listSel.join(
+          ", "
+        )}{display:block !important;columns:280px !important;column-gap:24px !important;column-fill:balance !important}`
+      )
+    }
+  }
+
+  const cardBodies = parseRuleBlocks(css)
+    .filter((b) => b.selectors.some((s) => CARD_SELECTOR_RE.test(s)))
+    .map((b) => b.body)
+    .join("\n")
+  if (!/break-inside\s*:\s*avoid/i.test(cardBodies)) {
+    const cardSel = collectCardSelectors(pages)
+    if (cardSel.length > 0) {
+      patches.push(
+        `/* theme-patch: 瀑布流卡片不可拆列（程序化修补，勿手工修改） */\n${cardSel.join(
+          ", "
+        )}{break-inside:avoid !important;height:auto !important;margin-bottom:24px !important}`
+      )
+    }
+  }
+
+  if (patches.length === 0) return { layoutHtml, fixed: [] }
+
+  const patchedHtml = appendCssToLayout(layoutHtml, patches.join("\n"))
+  // 以修补后的骨架重新审计，凡是不再出现的骨架级 issue 都算这次补丁修掉的。
+  // 不靠文案匹配：同一缺陷可能被多个检查器各报一条（checkMasonryContract 与
+  // checkArticleCardScale 就重叠），文案匹配会漏剔除 → 残留 issue 继续触发整树重建。
+  const before = analyzeSkeletonStyles(layoutHtml, pages).skeletonIssues
+  const after = analyzeSkeletonStyles(patchedHtml, pages).skeletonIssues
+  const fixed = before.filter((s) => !after.includes(s))
+  return { layoutHtml: patchedHtml, fixed }
 }
 
 /**

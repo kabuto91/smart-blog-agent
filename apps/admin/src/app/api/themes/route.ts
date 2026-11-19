@@ -33,6 +33,18 @@ export async function POST(request: Request) {
 
     const layoutHtml = ensureLayoutContract(body.layoutHtml)
 
+    // 空页面守卫：三页必须都有非空 HTML。checkThemeIntegrity 只检查传进来的非空页面，
+    // 空页面会被静默跳过，曾导致保存后前台首页 data-page-host 整块空白。
+    for (const type of ["home", "list", "detail"]) {
+      const html = body.pages?.find((p) => p.type === type)?.html
+      if (!html?.trim()) {
+        return Response.json(
+          { error: `${type} 页面内容为空，已拒绝保存` },
+          { status: 422 }
+        )
+      }
+    }
+
     // 保存前硬闸门：渲染后自检存在 blocker 时拒绝保存。
     // （生成管线已有 gate 节点兜底，这里是第二道防线 —— 防止历史遗留
     //   或其它入口写入未经自检的主题。）
