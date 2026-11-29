@@ -168,20 +168,26 @@ model ArticleCollection {
 }
 
 model LLMConfig {
-  id        Int      @id @default(1)
+  id        Int      @id @default(autoincrement())
+  name      String   @default("")
+  provider  String   @default("custom")
   baseUrl   String   @default("") @map("base_url")
   model     String   @default("")
   apiKey    String   @default("") @map("api_key")
+  isActive  Boolean  @default(false) @map("is_active")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("llm_config")
 }
 
 model VisionConfig {
-  id        Int      @id @default(1)
+  id        Int      @id @default(autoincrement())
+  name      String   @default("")
+  provider  String   @default("custom")
   baseUrl   String   @default("") @map("base_url")
   model     String   @default("")
   apiKey    String   @default("") @map("api_key")
+  isActive  Boolean  @default(false) @map("is_active")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("vision_config")

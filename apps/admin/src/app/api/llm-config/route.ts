@@ -1,59 +1,62 @@
-import { prisma } from "@smart-blog/core/lib/db/client"
-import { encrypt, decrypt } from "@smart-blog/core/lib/crypto"
-import { invalidateLLMConfigCache } from "@/lib/llm/client"
+import { listConfigs, createConfig } from "@/lib/llm/model-config"
 
 export const runtime = "nodejs"
 
-export async function GET() {
-  try {
-    const config = await prisma.lLMConfig.findUnique({ where: { id: 1 } })
-    if (!config) {
-      return Response.json({
-        baseUrl: "",
-        model: "",
-        apiKey: "",
-      })
-    }
+interface ConfigRequest {
+  name?: unknown
+  provider?: unknown
+  baseUrl?: unknown
+  model?: unknown
+  apiKey?: unknown
+  setActive?: unknown
+}
 
-    return Response.json({
-      baseUrl: config.baseUrl,
-      model: config.model,
-      apiKey: config.apiKey ? decrypt(config.apiKey) : "",
-    })
-  } catch {
-    return Response.json({
-      baseUrl: "",
-      model: "",
-      apiKey: "",
-    })
+function parseInput(body: ConfigRequest) {
+  const str = (v: unknown): string | undefined =>
+    typeof v === "string" ? v : undefined
+  return {
+    name: str(body.name),
+    provider: str(body.provider),
+    baseUrl: str(body.baseUrl),
+    model: str(body.model),
+    apiKey: str(body.apiKey),
+    setActive: body.setActive === true,
   }
 }
 
-export async function PUT(request: Request) {
+/** 列出全部文本模型配置（密钥打码）与当前生效 id。 */
+export async function GET() {
   try {
-    const body = await request.json()
-    const { baseUrl, model, apiKey } = body
-
-    const encryptedApiKey = apiKey ? encrypt(apiKey) : ""
-
-    await prisma.lLMConfig.upsert({
-      where: { id: 1 },
-      create: {
-        id: 1,
-        baseUrl: baseUrl || "",
-        model: model || "",
-        apiKey: encryptedApiKey,
-      },
-      update: {
-        baseUrl: baseUrl || "",
-        model: model || "",
-        apiKey: encryptedApiKey,
-      },
+    const configs = await listConfigs("llm")
+    return Response.json({
+      configs,
+      activeId: configs.find((c) => c.isActive)?.id ?? null,
     })
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "未知错误"
+    return Response.json({ error: msg }, { status: 500 })
+  }
+}
 
-    invalidateLLMConfigCache()
+/** 新增配置。 */
+export async function POST(request: Request) {
+  let body: ConfigRequest
+  try {
+    body = (await request.json()) as ConfigRequest
+  } catch {
+    return Response.json({ error: "请求体不是合法 JSON" }, { status: 400 })
+  }
+  if (typeof body !== "object" || body === null) {
+    return Response.json({ error: "请求体必须是一个 JSON 对象" }, { status: 400 })
+  }
 
-    return Response.json({ success: true })
+  try {
+    const input = parseInput(body)
+    if (!input.model?.trim()) {
+      return Response.json({ error: "模型名称不能为空" }, { status: 400 })
+    }
+    const config = await createConfig("llm", input, input.setActive)
+    return Response.json({ config }, { status: 201 })
   } catch (error) {
     const msg = error instanceof Error ? error.message : "未知错误"
     return Response.json({ error: msg }, { status: 500 })

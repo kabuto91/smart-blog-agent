@@ -1,48 +1,30 @@
 import { ChatOpenAI } from "@langchain/openai"
-import { prisma } from "@smart-blog/core/lib/db/client"
-import { decrypt } from "@smart-blog/core/lib/crypto"
-
-let cachedConfig: { baseUrl: string; model: string; apiKey: string } | null = null
-
-async function getVisionConfig() {
-  if (cachedConfig) {
-    return cachedConfig
-  }
-
-  try {
-    const config = await prisma.visionConfig.findUnique({ where: { id: 1 } })
-    if (config) {
-      cachedConfig = {
-        baseUrl: config.baseUrl,
-        model: config.model,
-        apiKey: config.apiKey ? decrypt(config.apiKey) : "",
-      }
-      return cachedConfig
-    }
-  } catch {
-    // table may not exist yet
-  }
-
-  return null
-}
+import { getActiveConfig, invalidateCache, hasActiveApiKey } from "./model-config"
 
 export function invalidateVisionConfigCache() {
-  cachedConfig = null
+  invalidateCache("vision")
 }
 
-/** 是否已配置视觉模型（凭证 apiKey 来自数据库或环境变量兜底）。 */
+/** 是否已配置视觉模型（数据库生效项或环境变量兜底）。 */
 export async function isVisionConfigured(): Promise<boolean> {
-  const dbConfig = await getVisionConfig()
-  return Boolean(dbConfig?.apiKey || process.env.QWEN_API_KEY)
+  const [dbHasKey, envKey] = await Promise.all([
+    hasActiveApiKey("vision"),
+    Promise.resolve(process.env.LLM_API_KEY || process.env.QWEN_API_KEY),
+  ])
+  return Boolean(dbHasKey || envKey)
 }
 
 export async function createVisionLLM(streaming = false) {
-  const dbConfig = await getVisionConfig()
+  const dbConfig = await getActiveConfig("vision")
 
-  const modelName = dbConfig?.model || "qwen-vl-max"
+  const modelName =
+    dbConfig?.model || process.env.VISION_MODEL || "qwen-vl-max"
   const baseURL =
-    dbConfig?.baseUrl || "https://dashscope.aliyuncs.com/compatible-mode/v1"
-  const apiKey = dbConfig?.apiKey || process.env.QWEN_API_KEY
+    dbConfig?.baseUrl ||
+    process.env.VISION_BASE_URL ||
+    "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  const apiKey =
+    dbConfig?.apiKey || process.env.LLM_API_KEY || process.env.QWEN_API_KEY
 
   return new ChatOpenAI({
     modelName,

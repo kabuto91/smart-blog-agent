@@ -470,7 +470,7 @@ export default function ArticlesPage() {
 
       {/* Meta manager */}
       <MetaManagerDialog
-        key={metaOpen ? "open" : "closed"}
+        key={metaOpen ? "meta-open" : "meta-closed"}
         open={metaOpen}
         onOpenChange={setMetaOpen}
         categories={categories}
@@ -481,7 +481,7 @@ export default function ArticlesPage() {
 
       {/* 精选区块弹窗 */}
       <FeaturedArticlesDialog
-        key={featuredOpen ? "open" : "closed"}
+        key={featuredOpen ? "featured-open" : "featured-closed"}
         open={featuredOpen}
         onOpenChange={setFeaturedOpen}
         articles={articles}

@@ -444,17 +444,12 @@ export default function CollectionsPage() {
                         </span>
                         <span>/collections/{c.slug}</span>
                         {c.juejinColumnId && (
-                          <button
-                            type="button"
-                            onClick={() => setBindTarget(c)}
-                            className="rounded-full bg-green-600/10 px-2 py-0.5 text-green-700 hover:bg-green-600/20"
-                            title="已同步掘金专栏，点击查看/解绑"
-                          >
+                          <span className="rounded-full bg-green-600/10 px-2 py-0.5 text-green-700">
                             <span className="flex items-center gap-1">
                               <Link className="size-2.5" />
                               已同步掘金专栏
                             </span>
-                          </button>
+                          </span>
                         )}
                         {c.description && (
                           <span className="truncate text-[#6B7280]/70">
@@ -480,6 +475,16 @@ export default function CollectionsPage() {
                         size="icon-sm"
                         onClick={() => setBindTarget(c)}
                         title="绑定掘金专栏"
+                      >
+                        <Link className="size-3.5" />
+                      </Button>
+                    )}
+                    {c.juejinColumnId && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={() => setBindTarget(c)}
+                        title="查看/解绑掘金专栏"
                       >
                         <Link className="size-3.5" />
                       </Button>

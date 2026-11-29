@@ -1,8 +1,10 @@
 # 多供应商模型配置改造方案
 
-> 状态：待评审
+> 状态：**已实现，待数据库迁移**（实现日期 2026-11-19）
 > 范围：个人配置中「大模型 / 视觉模型」从单套写死改为**多套配置 + 随时切换**
 > 目标：用户可在后台保存任意 OpenAI 兼容供应商的多套模型配置，一键切换当前生效项，无需改代码或环境变量
+
+> ⚠️ 代码改造已完成，但**上线前必须执行数据库迁移**（见第 7 节），否则配置接口会因为缺少新增字段而报错。
 
 ---
 
@@ -325,3 +327,41 @@ api/vision-config/      同上
 | `apps/admin/src/app/admin/personal/page.tsx` | 改（配置列表 UI） |
 | `apps/admin/src/components/admin/model-config-panel.tsx` | 新增（复用组件） |
 | `README.md` | 改（环境变量与配置说明） |
+
+---
+
+## 7. 实施状态与上线操作（2026-11-19）
+
+### 7.1 已完成
+
+Step 1–7 的代码改造全部完成：
+
+- ✅ schema 改造 + 幂等 migration SQL（含数据迁移、序列对齐、部分唯一索引）
+- ✅ `providers.ts` 供应商预设（文本 8 家 / 视觉 4 家，模型名可自由编辑）
+- ✅ `model-config.ts` 共享服务层（CRUD / 激活事务 / 按 kind 缓存 / 密钥掩码）
+- ✅ `client.ts` / `vision-client.ts` 改读生效配置，调用方签名不变、零改动
+- ✅ API 契约改造（列表 / 新增 / 更新 / 删除 / 激活 / 测试临时参数）
+- ✅ `ModelConfigPanel` 复用组件 + 个人配置页改造
+- ✅ README 更新
+- ✅ 类型检查通过（`tsc --noEmit`）；全量测试 304 项通过；dev 模式页面 HTTP 200 渲染正常
+
+> 备注：`pnpm build:admin` 生产构建在本机失败，原因是**环境无法访问 Google Fonts**（`layout.tsx` 的 `next/font` 拉取 Geist 超时）与既有的 NFT 追踪警告，均与本次改动无关（已确认未改动相关文件）。联网或配置字体代理后即可正常构建。
+
+### 7.2 数据库迁移：已执行完成（2026-11-27）
+
+**迁移已成功应用，配置接口恢复可用**（HTTP 200）。执行过程记录：
+
+- `pnpm db:migrate`（`prisma migrate dev`）**因 drift 检测失败**：数据库中有 4 张 LangGraph 运行时表（`checkpoint_blobs` / `checkpoint_migrations` / `checkpoint_writes` / `checkpoints`）不在迁移历史里，Prisma 要求 reset 整个 schema。**已中止，未执行 reset，无数据损失**。
+- 改用 **`pnpm exec prisma migrate deploy`** 成功：它跳过 drift 检查，只应用待应用迁移，输出 `All migrations have been successfully applied`。
+- `prisma migrate status` 确认 `Database schema is up to date!`。
+- API 实测：`GET /api/llm-config`、`GET /api/vision-config` 均返回 200，旧配置被保留并正确设为生效、密钥掩码解密正常（见 7.3）。
+
+**后续注意事项**：
+
+1. 以后本地开发**优先用 `migrate deploy` 或 `db push`**，不要用 `migrate dev`——只要 `checkpoint_*` 表还在，`migrate dev` 就会误报 drift 并要求 reset。除非先临时移除这些表，否则不要 reset（会丢全部数据）。
+2. 迁移 SQL 本身是幂等的（`ADD COLUMN IF NOT EXISTS` / `CREATE SEQUENCE IF NOT EXISTS` / 部分唯一索引 `IF NOT EXISTS`），重复执行安全。
+3. `LLM_ENCRYPTION_KEY` 必须与迁移前一致，否则库中已存的 API Key 无法解密（本次实测解密正常，说明密钥一致）。
+
+### 7.3 迁移后人工验收
+
+按第 4 节 6 条验收标准操作后台「个人管理」页；重点确认：旧配置仍生效、能新增第二套配置并切换、测试连接可用、API Key 显示为掩码。

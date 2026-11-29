@@ -1,41 +1,24 @@
 import { ChatOpenAI } from "@langchain/openai"
-import { prisma } from "@smart-blog/core/lib/db/client"
-import { decrypt } from "@smart-blog/core/lib/crypto"
+import { getActiveConfig, invalidateCache } from "./model-config"
 
-let cachedConfig: { baseUrl: string; model: string; apiKey: string } | null = null
-
-async function getLLMConfig() {
-  if (cachedConfig) {
-    return cachedConfig
-  }
-
-  try {
-    const config = await prisma.lLMConfig.findUnique({ where: { id: 1 } })
-    if (config) {
-      cachedConfig = {
-        baseUrl: config.baseUrl,
-        model: config.model,
-        apiKey: config.apiKey ? decrypt(config.apiKey) : "",
-      }
-      return cachedConfig
-    }
-  } catch {
-    // table may not exist yet
-  }
-
-  return null
-}
-
+/** 保留旧导出名，兼容 llm-config 路由的缓存失效调用。 */
 export function invalidateLLMConfigCache() {
-  cachedConfig = null
+  invalidateCache("llm")
 }
 
 export async function createLLM(streaming = false) {
-  const dbConfig = await getLLMConfig()
+  const dbConfig = await getActiveConfig("llm")
 
-  const modelName = dbConfig?.model || process.env.QWEN_MODEL || "qwen-plus"
-  const baseURL = dbConfig?.baseUrl || process.env.QWEN_BASE_URL || "https://dashscope.aliyuncs.com/compatible-mode/v1"
-  const apiKey = dbConfig?.apiKey || process.env.QWEN_API_KEY
+  // 数据库生效配置优先；缺省回退环境变量（LLM_* 新名 / QWEN_* 旧名兼容）。
+  const modelName =
+    dbConfig?.model || process.env.LLM_MODEL || process.env.QWEN_MODEL || "qwen-plus"
+  const baseURL =
+    dbConfig?.baseUrl ||
+    process.env.LLM_BASE_URL ||
+    process.env.QWEN_BASE_URL ||
+    "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  const apiKey =
+    dbConfig?.apiKey || process.env.LLM_API_KEY || process.env.QWEN_API_KEY
 
   return new ChatOpenAI({
     modelName,
