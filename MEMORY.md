@@ -1,0 +1,130 @@
+﻿# 项目共享记忆（MEMORY.md）
+
+> 本文件是 Trae / WorkBuddy / opencode / Qoder 共享的项目记忆唯一来源。
+> 协议见 [AGENTS.md](./AGENTS.md) 中「共享记忆协议」一节；与 Trae 原生记忆的双向合并见 `scripts/merge-memory.ps1`。
+> 新记忆按类别追加到对应小节末尾（单行一条）；不共享的内容（用户画像、会话记录）不要写入本文件。
+
+## Hard Constraints
+- All text units (h1-h6, p) must have data-content attributes for customization
+- data-map="body" must be placed inside its container and not marked with data-content
+- Article list items must render inside the grid container (e.g., .magazine-grid) to maintain layout
+- Dynamic content replacement must handle both tag links (/blog/tag/) and category links (/blog/category/)
+- Taxonomy lists (tag/category) with ≥2 total links must be processed for dynamic replacement
+- Non-taxonomy links (e.g., ALL → /blog/archive) in lists must remain unchanged
+- Default categories (TECH/DESIGN/CYBER) must be replaced with database categories in rendered lists
+- TextField type includes source:"reusable-text" and textKey properties
+- Reusable text items are edited directly in the library when in bound state
+- Local theme data is not automatically overwritten by reusable text changes
+- Reusable text items must be explicitly added to the library via UI action
+- Reusable text items support sharing across themes with identical fields
+- Reusable text items are stored in the SiteConfig.textLibrary database column
+- Article list cards should use <img data-map="cover"> for cover image rendering
+- Article detail pages with cover images should have the image injected at the top of the正文 (main content) when no placeholder exists
+- Article cover images can be explicitly cleared by setting coverImage to null
+- User profile data and injection toggle are stored in SiteConfig.config JSON without modifying the database schema
+- User profile is generated based on the user's latest 20 published articles
+- User profile injection into prompts is controlled by a toggle in the admin settings
+- User profile is injected into both article generation and theme generation prompts
+- Juejin publishing requires at least 1 tag; if no tags are provided, default to "前端"
+- Juejin category must be one of the platform's fixed options; non-existent categories automatically fall back to the first available category
+- Juejin cookie validation checks for non-empty profile_id not equal to "0"
+- Playwright browser executable path must be explicitly set to project's .browsers directory to avoid system path conflicts
+- Juejin publish script must handle editor click interception by targeting .CodeMirror-scroll with force
+- Juejin publish result must recognize /published redirect as successful
+- Juejin publish script must wait for "确定并发布" button to appear after clicking publish instead of using fixed delay
+- Juejin tag selection skips non-existent tags and falls back to creating "前端" tag if none are added
+- Juejin article existence check uses browser-based detection (opening juejin.cn/post/<id> and verifying #article-root presence) as primary method; API-based check (content_api/v1/article/detail with numeric article_id and aid=2608 parameter) is used as a fallback
+- If a bound Juejin article ID exists but cannot be edited (no edit entry found), publish must abort with a提示 to use --force-new
+- --force-new flag skips existence check and directly creates a new Juejin article
+- Juejin article ID must be maintained internally after publication for future update checks
+- Juejin publish script must locate the column dropdown using the placeholder text "请搜索添加专栏，同一篇文章最多添加三个专栏" and select options by name
+- Automatic column synchronization during Juejin publishing only works when the article's collection has a bound Juejin column (configured via collection management UI)
+- ThemeMessage table must store revision history with attemptIndex (0=initial, 1+=revisions), triggerError (error summary), and htmlSnapshot/pageSnapshots as historical snapshots
+- ThemeMessage entries for revisions must be written after each Send during revise (skeleton/page revision) rather than only on final commit
+- ThemeMessage table uses a single table design to承载全部 revision data with added attemptIndex and triggerError fields
+- triggerError field stores error summaries in format: [list]样式不一致；[audit]头像重复；judge 65<70
+- Historical snapshots are stored as htmlSnapshot + pageSnapshots + contentConfig in ThemeMessage entries
+- Revision rollback is implemented by retrieving ThemeMessage entries with specific attemptIndex values
+- reviseCount in metrics remains unchanged while attemptIndex provides row-level precision for revision tracking
+- Minimal schema changes are preferred, with new fields added to existing tables over creating new tables
+- Alternative implementation option: triggerError can be appended to metrics field if maintaining single row per run is preferred (loses multi-revision rollback capability)
+- Database migration from SQLite to Supabase (PostgreSQL) requires separate migration history for each provider; SQLite migration directories cannot be reused for PostgreSQL
+- Prisma CLI operations (migrations) must use the session-mode pooler port (5432) while application runtime uses the transaction-mode pooler port (6543) for Supabase
+- LangGraph Postgres checkpointer requires the session-mode (5432) connection and must be initialized once via setup() to create required checkpoint tables
+- LangGraph checkpoint pruning must retain the most recent 20 thread entries and silently swallow exceptions to avoid breaking generation flow
+- Juejin publisher scripts must read authentication cookies from Supabase instead of local SQLite files
+- Vercel deployment build command must include `prisma generate` before `next build` to avoid missing Prisma Client errors
+- Long-running SSE API routes (theme generation, article generation) must explicitly export `maxDuration` to avoid Vercel function timeout limits
+- LangGraph checkpoint connection using Supabase DIRECT_URL (port 5432) requires Vercel IPv4 add-on to connect successfully; fallback to DATABASE_URL (port 6543) if connection fails
+- Juejin publishing/column management/cookie test endpoints that spawn Playwright Chromium processes cannot run on Vercel due to size and runtime constraints; these must be offloaded to an external long-running service or managed browser service
+- Monorepo structure: only the web app (blog frontend) is deployed to Vercel; the admin app (AI generation, Juejin publishing, management features) runs locally only
+- pnpm workspace overrides must be used to lock TypeScript version to 5.9.3 to avoid type narrowing errors with older 5.x versions
+- The web app's production routes must explicitly export `dynamic = "force-dynamic"` to ensure theme changes take effect immediately without requiring redeployment
+- Client components (marked with "use client") in the admin app must not import runtime functions that transitively depend on Node.js built-in modules (e.g., dns via Prisma/PostgreSQL client), as this will cause Turbopack compilation failure and break all admin routes
+- jsdom version must be locked to 26.1.0 with cssstyle override to 4.6.0 to avoid ESM/CJS require conflicts that cause Vercel server bundle loading failures
+## Engineering Conventions
+- content-renderer.ts handles dynamic content replacement by querying data-map attributes
+- theme-splitter.ts validates data-content coverage and triggers LLM revision for missing attributes
+- content-extractor.ts automatically marks unmarked text units with data-content-type="text" as a fallback; when unmarked elements have the same text as a configured global field value, they use the corresponding global key (e.g., blog-title) instead of class-derived keys (e.g., hero-title); same base keys with identical text content are reused without generating -N suffixes
+- Use dynamic-categories class to mark hardcoded category lists for LLM processing
+- reusable-text.ts provides getReusableTexts, upsertReusableText, and deleteReusableText functions
+- renderContent in content-renderer.ts supports reusableTexts parameter
+- API endpoints in reusable-text/route.ts handle operations for reusable text items
+- content-editor-dialog.tsx includes UI for adding text to the reusable library and managing bindings
+- Reusable text items in UI show a badge to indicate shared status
+- theme-agent.ts提示词约束新主题卡片封面用 <img data-map="cover">
+- user-profile.ts contains AI profile generation prompts and generateUserProfile() function
+- /api/user-profile endpoint handles GET (read), PUT (save profile/toggle), and POST (generate profile) operations
+- ArticleGenParams in article-agent.ts includes authorProfile field for prompt injection
+- ThemeGraphInput/State in theme-graph.ts includes userProfile for theme generation prompts
+- juejin-publisher scripts use resolveLocalChrome() to dynamically locate browser executable in .browsers directory
+- juejin-publisher/test.mjs validates cookie by requesting https://api.juejin.cn/user_api/v1/user/profile_id
+- juejin-config/route.ts provides GET/PUT endpoints for cookie storage in site_config.config
+- personal/page.tsx includes Juejin cookie management and test UI components
+- juejin-publisher/scripts/publish.mjs implements the article existence check and update/new logic
+- SKILL.md documents the Juejin publisher's detection mechanism
+- article-editor-dialog.tsx implements tag selection as a searchable dropdown with input filtering, showing up to 50 tags, displaying selected tags as removable gold capsules, and defaulting to expanded state
+- articles.ts includes replaceAllTagsWith function for bulk tag replacement with slug conflict handling (appending numeric suffixes)
+- POST /api/tags/import-from-juejin endpoint in tags/import-from-juejin/route.ts handles Juejin tag import and database replacement
+- meta-manager-dialog.tsx includes UI button for importing Juejin tags with confirmation
+- theme-graph.ts must call addMessage with attemptIndex and triggerError after each revise Send (skeleton/page revision completion) rather than only on commit
+- prevLayout variable in theme-graph.ts is used to track previous layout state during revisions
+- routeFromStart function in theme-graph.ts returns "dispatch_pages" in iteration mode to skip planner and skeleton steps
+- makeDispatchNode function in theme-graph.ts limits fan-out to only the target page when iteration=true and targetPage is specified
+- validator and audit processes in theme-graph.ts only iterate over state.activePages to isolate non-target pages
+- computeRevisePlan function in theme-graph.ts explicitly disables skeletonFix when in iteration mode
+- pages reducer in theme-graph.ts uses shallow merging ({...left, ...right}) to preserve non-target page data
+- Project uses Prisma 7 with @prisma/adapter-pg for Supabase PostgreSQL and @langchain/langgraph-checkpoint-postgres for LangGraph persistence
+- LangGraph Postgres checkpointer singleton must be cached on globalThis to avoid duplicate setup() calls during dev server hot reloads
+- Standalone utility scripts must explicitly load .env.local/.env variables when running outside the Next.js process to access Supabase connection strings
+- Monorepo structure: shared core library (@smart-blog/core) contains all framework-agnostic shared code (db, types, blog logic, theme utilities) imported by both admin and web apps; root package runs prisma generate automatically via postinstall
+- pnpm-workspace.yaml must define workspaces, allowBuilds, and overrides sections for correct monorepo dependency resolution
+- Vercel deployment for the web app must be configured with root directory set to apps/web; the root postinstall step will automatically run prisma generate during Vercel's root-level dependency installation
+- The web app's next.config.js must set outputFileTracingRoot to the repository root to ensure the core library is correctly included in deployment bundles
+- Shared core library functions that may be imported by client components must be split into separate modules that do not have transitive dependencies on Node.js/database modules (e.g., Prisma client)
+- Cross-tool shared memory protocol: MEMORY.md at repo root is the single source of project memory for Trae/WorkBuddy/opencode/Qoder; AGENTS.md defines the read/write protocol; scripts/merge-memory.ps1 (UTF-8 BOM required for PowerShell 5.1) bidirectionally merges MEMORY.md with Trae's project_memory.md by section union/dedup
+## Lessons Learned
+- koa-connect wrapper caused ctx leaks; native Koa middleware is required instead
+- Incorrect placement of data-map="body" outside its container leads to redundant sample content
+- Misidentifying list hosts (e.g., article.post-card instead of .magazine-grid) results in layout issues and unremoved sample items
+- Mixed tag/category lists with <2 total links are skipped during dynamic replacement, leaving default values
+- renderStaticTaxonomyLists 探测列表容器时用 c.querySelector 判定子项（querySelector 不匹配自身），直接平铺的 <a> 标签列表（如 hero__tags）会漏判，祖先遍历会一路爬到无 class 的 div[data-page-host] 被误当分类列表整体重建，导致整页内容被替换/删除（表现为主题内容为空）；修复：isTaxonomyLink 用 matches||querySelector 判定，isStructuralTaxonomyStop 在 body/html/main/header/footer/nav/data-page-host 处停止向上冒泡
+- 全局字段（blog-title/site-description/author-name 等）渲染时优先取 site_config 表值，site_config 里的占位符（"标题"/"站点描述"/"作者名"）会覆盖主题 HTML 内嵌的真实值；site_config 存的是用户可配置的全局设置
+- Prisma upsert with route=null violates unique constraint; use findFirst+update/create instead for themePage operations
+- Dev server must be restarted after Prisma schema changes to load new client and avoid errors like "Unknown argument coverImage"
+- LLM 生成的页面片段常自带冗余包裹：列表/详情为 `<div data-page-host=""><div class="page-content">…`，首页为 `<main class="page-content" data-page-host="">`。这些容器布局自身已提供，保留会与布局 `.page-content`（margin-left:var(--nav-w)）叠加，导致侧边栏偏移翻倍、排版错乱。修复：新增 `stripRedundantFragmentWrappers`（layout-inject.ts，纯字符串/无 DOM 依赖），迭代剥离片段根部 `data-page-host` 或含 `page-content` 类的元素；在 `injectPageIntoLayout`（客户端预览）、`mergeThemePage`（服务端渲染）、`buildPageBody`（新片段生成源头）三处统一调用，保证后台预览与线上渲染行为一致
+- 首页文章卡片点不动：LLM 常把 data-map="link" 标在卡内小按钮（READ/ACCESS）上，只有按钮可点。修复（content-renderer.ts renderListField）：对 dynamic-articles 且有内链的卡片，用 `display:contents` 的 `<a>` 包裹整卡（不破坏 grid 布局），并把卡内原 `<a>` 降级为 `<span>` 避免嵌套 a；降级时必须 `while(inner.firstChild) span.appendChild(inner.firstChild)` 保留按钮文案，否则按钮变空。根节点本身是 `<a>`（归档项）或 data-map="link" 在卡根且无内链的卡片不受影响
+- Playwright's default browser path may not match project's local .browsers installation; explicit executablePath is required
+- Juejin publish process can fail due to missing tags, non-existent categories, or unhandled UI element selectors
+- Juejin's editor may intercept clicks on CodeMirror elements; using force click on .CodeMirror-scroll is necessary
+- Juejin's publish success redirect to /published must be explicitly handled in result validation
+- Juejin's content_api/v1/article/detail API returns 404 for non-owned articles, making it unreliable for existence checks; browser-based detection is more reliable
+- Juejin article pages may return JS empty shells when using pure fetch for探测, leading to false negatives; authenticated browser navigation is required
+- Slug conflicts in tag names (e.g., "TypeScript" vs "typescript") cause unique constraint errors during bulk import; appending numeric suffixes resolves this
+- Incorrectly guessed placeholder text for Juejin column dropdown (originally "请选择专栏") caused专栏 selection failure; corrected to actual placeholder "请搜索添加专栏，同一篇文章最多添加三个专栏" resolved the issue
+- dev server 路由表可能整体失效：所有 3 层路径 API（/api/llm-config/test、/api/urls/options 等）返回 Next 内置 404 HTML，请求落到根 catch-all src/app/[...path]/route.ts 或直接 not-found，前端 fetch 收到 HTML 后 res.json() 抛错，表现为"网络请求失败"。诊断方法：curl 对比 depth2（/api/stats 200）与 depth3（404）路由；重启 `next dev` 即恢复，无需改代码
+- npm ls may report false "extraneous" warnings for optional platform dependencies of transitive packages (e.g., eslint-import-resolver-typescript's wasm32-wasi bindings); these are valid lockfile entries and should not be manually deleted as they will be reinstalled on next npm install
+- Zod was a phantom dependency in the monorepo structure; it must be explicitly declared as a dependency in the admin app package.json to avoid build failures
+- pnpm may resolve TypeScript to older 5.x versions (e.g., 5.0.2) with stricter type narrowing that breaks existing code; use pnpm workspace overrides to lock TypeScript to 5.9.3 across the entire monorepo
+- Importing runtime functions that depend on Node.js/database modules (e.g., Prisma client) from a "use client" component in the admin app will cause Turbopack to attempt bundling Node.js built-in modules (e.g., `dns` via @prisma/adapter-pg → pg) for the browser, resulting in global compilation failure and all admin routes returning 500 errors; the fix is to split such pure functions into separate, database-free modules that client components can safely import
+- jsdom@30 and above introduce transitive pure ESM dependencies (e.g., @exodus/bytes via html-encoding-sniffer) that cannot be required in Vercel's Node.js runtime, causing the entire server bundle to fail to load and all routes to return 500 errors; the fix is to downgrade jsdom to 26.1.0 and add a pnpm override to lock cssstyle to 4.6.0 to preserve test compatibility
