@@ -81,12 +81,13 @@ model ThemePage {
 }
 
 model Upload {
-  id        String   @id @default(uuid())
-  filename  String
-  mimeType  String
-  size      Int
-  data      String
-  createdAt DateTime @default(now()) @map("created_at")
+  id          String   @id @default(uuid())
+  filename    String
+  mimeType    String
+  size        Int
+  data        String
+  contentHash String?  @unique @map("content_hash")
+  createdAt   DateTime @default(now()) @map("created_at")
 
   @@map("uploads")
 }

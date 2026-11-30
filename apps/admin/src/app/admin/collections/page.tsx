@@ -24,6 +24,7 @@ import {
   Download,
   Link,
   Unlink,
+  Upload,
 } from "lucide-react"
 import type { ArticleListItem } from "@smart-blog/core/lib/articles"
 
@@ -41,6 +42,7 @@ interface CollectionItem {
 interface JuejinColumn {
   columnId: string
   title: string
+  abstract: string | null
 }
 
 interface CollectionArticle extends ArticleListItem {
@@ -74,6 +76,8 @@ export default function CollectionsPage() {
   const [pushToJuejin, setPushToJuejin] = useState(false)
   const [bindTarget, setBindTarget] = useState<CollectionItem | null>(null)
   const [bindBusy, setBindBusy] = useState(false)
+  const [pushTarget, setPushTarget] = useState<CollectionItem | null>(null)
+  const [pushing, setPushing] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -164,6 +168,35 @@ export default function CollectionsPage() {
     }
   }
 
+  // 推送本地合集信息到掘金专栏（新建 / 绑定同名 / 更新已绑定）
+  async function handlePush() {
+    if (!pushTarget) return
+    setPushing(true)
+    setError("")
+    try {
+      const res = await fetch("/api/juejin/columns/push", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ collectionId: pushTarget.id }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "推送失败")
+      setCollections((prev) =>
+        prev.map((c) =>
+          c.id === pushTarget.id ? { ...c, juejinColumnId: data.columnId } : c
+        )
+      )
+      const colsRes = await fetch("/api/juejin/columns")
+      if (colsRes.ok) setJuejinColumns(await colsRes.json())
+      window.alert(data.message || "已推送到掘金专栏")
+      setPushTarget(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "推送失败")
+    } finally {
+      setPushing(false)
+    }
+  }
+
   function openCreate() {
     setEditing(null)
     setName("")
@@ -209,31 +242,29 @@ export default function CollectionsPage() {
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "保存失败")
 
-      // 新建合集且勾选「推送到掘金专栏」时，调用掘金创建接口并回写绑定的 juejinColumnId
+      // 勾选「推送到掘金」时复用统一推送接口：新建专栏 / 同名绑定 / 更新已绑定专栏
       let columnId: string | null = data.juejinColumnId ?? null
-      if (!editing && pushToJuejin) {
+      if (pushToJuejin) {
         try {
-          const pushRes = await fetch("/api/juejin/columns", {
+          const pushRes = await fetch("/api/juejin/columns/push", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              collectionId: data.id,
-              name: trimmed,
-              abstract: description.trim() || undefined,
-            }),
+            body: JSON.stringify({ collectionId: data.id }),
           })
           const pushData = await pushRes.json()
           if (pushRes.ok && pushData.columnId) {
             columnId = pushData.columnId
-            window.alert(`已在掘金创建专栏「${trimmed}」并同步到该合集`)
+            const colsRes = await fetch("/api/juejin/columns")
+            if (colsRes.ok) setJuejinColumns(await colsRes.json())
+            window.alert(pushData.message || "已同步到掘金专栏")
           } else {
             window.alert(
-              `合集「${trimmed}」已创建，但推送掘金专栏失败：${pushData.error || "未知错误"}`
+              `合集「${trimmed}」已保存，但推送掘金专栏失败：${pushData.error || "未知错误"}`
             )
           }
         } catch (e) {
           window.alert(
-            `合集「${trimmed}」已创建，但推送掘金专栏异常：${
+            `合集「${trimmed}」已保存，但推送掘金专栏异常：${
               e instanceof Error ? e.message : "未知错误"
             }`
           )
@@ -242,7 +273,9 @@ export default function CollectionsPage() {
 
       setCollections((prev) =>
         editing
-          ? prev.map((c) => (c.id === editing.id ? { ...c, ...data } : c))
+          ? prev.map((c) =>
+              c.id === editing.id ? { ...c, ...data, juejinColumnId: columnId } : c
+            )
           : [...prev, { ...data, articleCount: 0, juejinColumnId: columnId }]
       )
       setEditorOpen(false)
@@ -442,9 +475,11 @@ export default function CollectionsPage() {
                         <span className="rounded-full bg-[#E5A83D]/10 px-2 py-0.5 text-[#B08900]">
                           {c.articleCount} 篇文章
                         </span>
-                        <span>/collections/{c.slug}</span>
+                        <span className="max-w-full truncate">
+                          /collections/{c.slug}
+                        </span>
                         {c.juejinColumnId && (
-                          <span className="rounded-full bg-green-600/10 px-2 py-0.5 text-green-700">
+                          <span className="shrink-0 rounded-full bg-green-600/10 px-2 py-0.5 text-green-700">
                             <span className="flex items-center gap-1">
                               <Link className="size-2.5" />
                               已同步掘金专栏
@@ -452,7 +487,7 @@ export default function CollectionsPage() {
                           </span>
                         )}
                         {c.description && (
-                          <span className="truncate text-[#6B7280]/70">
+                          <span className="min-w-0 max-w-full truncate text-[#6B7280]/70">
                             {c.description}
                           </span>
                         )}
@@ -469,6 +504,16 @@ export default function CollectionsPage() {
                     >
                       <Library className="size-3.5" />
                     </Button>
+                    {juejinAvailable && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={() => setPushTarget(c)}
+                        title={c.juejinColumnId ? "同步到掘金专栏" : "推送到掘金专栏"}
+                      >
+                        <Upload className="size-3.5" />
+                      </Button>
+                    )}
                     {juejinAvailable && !c.juejinColumnId && (
                       <Button
                         variant="ghost"
@@ -542,8 +587,8 @@ export default function CollectionsPage() {
                                   onClick={() => handleAdd(a.id)}
                                   className="flex items-center gap-2 px-3 py-2 text-left text-sm text-[#1C1C1E] hover:bg-[#F5F4F1]"
                                 >
-                                  <Plus className="size-3.5 text-[#E5A83D]" />
-                                  <span className="truncate">{a.title}</span>
+                                  <Plus className="size-3.5 shrink-0 text-[#E5A83D]" />
+                                  <span className="min-w-0 truncate">{a.title}</span>
                                 </button>
                               ))}
                             </div>
@@ -572,7 +617,7 @@ export default function CollectionsPage() {
                                 <span className="min-w-0 flex-1 truncate text-sm text-[#1C1C1E]">
                                   {a.title}
                                 </span>
-                                <span className="shrink-0 text-xs text-[#6B7280]">
+                                <span className="max-w-[40%] shrink-0 truncate text-xs text-[#6B7280]">
                                   /{a.slug}
                                 </span>
                                 <div className="flex shrink-0 gap-0.5">
@@ -668,7 +713,7 @@ export default function CollectionsPage() {
                   placeholder="https://..."
                 />
               </div>
-              {!editing && juejinAvailable && (
+              {juejinAvailable && (
                 <label className="flex cursor-pointer items-center gap-2 text-sm text-[#1C1C1E]">
                   <input
                     type="checkbox"
@@ -676,7 +721,9 @@ export default function CollectionsPage() {
                     onChange={(e) => setPushToJuejin(e.target.checked)}
                     className="size-4 accent-[#E5A83D]"
                   />
-                  保存后同时推送到掘金创建同名专栏
+                  {editing
+                    ? "保存后同步掘金专栏（标题/简介/封面）"
+                    : "保存后推送到掘金（同名专栏自动绑定）"}
                 </label>
               )}
               {error && <p className="text-sm text-red-500">{error}</p>}
@@ -697,6 +744,83 @@ export default function CollectionsPage() {
                 </Button>
               </div>
             </div>
+          </DialogContent>
+        </DialogPortal>
+      </Dialog>
+
+      {/* 推送到掘金确认对话框 */}
+      <Dialog
+        open={!!pushTarget}
+        onOpenChange={(open) => {
+          if (!open) setPushTarget(null)
+        }}
+      >
+        <DialogPortal>
+          <DialogOverlay />
+          <DialogContent className="sm:max-w-md">
+            <DialogTitle>推送到掘金专栏</DialogTitle>
+            {pushTarget && (
+              <div className="flex min-w-0 flex-col gap-3">
+                <p className="truncate text-sm text-[#1C1C1E]">
+                  合集「{pushTarget.name}」
+                </p>
+                <div className="flex min-w-0 flex-col gap-1.5 overflow-hidden rounded-lg border border-black/[0.06] bg-[#FAFAF8] px-3 py-2.5 text-xs text-[#6B7280]">
+                  <p className="flex gap-1">
+                    <span className="shrink-0">目标：</span>
+                    <span className="min-w-0 break-words">
+                      {pushTarget.juejinColumnId
+                        ? "更新已绑定的掘金专栏"
+                        : "掘金存在同名专栏则绑定并更新，否则新建"}
+                    </span>
+                  </p>
+                  <p>推送内容：标题、简介、封面</p>
+                  {pushTarget.description && (
+                    <p className="flex gap-1">
+                      <span className="shrink-0">简介：</span>
+                      <span className="min-w-0 break-words">
+                        {pushTarget.description}
+                      </span>
+                    </p>
+                  )}
+                  {pushTarget.coverImage && (
+                    <div className="flex items-center gap-2">
+                      <span className="shrink-0">封面：</span>
+                      {/* eslint-disable-next-line @next/next/no-img-element -- 用户填写的任意外链封面，Next Image 需要额外域名配置 */}
+                      <img
+                        src={pushTarget.coverImage}
+                        alt="合集封面"
+                        className="size-10 shrink-0 rounded border border-black/[0.06] object-cover"
+                        onError={(e) => {
+                          e.currentTarget.style.display = "none"
+                        }}
+                      />
+                      <span
+                        className="min-w-0 truncate"
+                        title={pushTarget.coverImage}
+                      >
+                        封面已设置
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => setPushTarget(null)}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    onClick={handlePush}
+                    disabled={pushing}
+                    className="bg-[#E5A83D] text-[#181A1E] hover:bg-[#D4A035]"
+                  >
+                    {pushing && <Loader2 className="size-3.5 animate-spin" />}
+                    确认推送
+                  </Button>
+                </div>
+              </div>
+            )}
           </DialogContent>
         </DialogPortal>
       </Dialog>
@@ -740,7 +864,7 @@ export default function CollectionsPage() {
                     </Button>
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-3">
+                  <div className="flex min-w-0 flex-col gap-3">
                     <p className="text-xs text-[#6B7280]">
                       绑定一个掘金专栏：之后该合集下文章发布/更新到掘金时，会自动同步进对应专栏
                     </p>
@@ -749,7 +873,7 @@ export default function CollectionsPage() {
                         掘金暂无可用专栏，可先在新合集弹窗勾选「推送到掘金」创建
                       </p>
                     ) : (
-                      <div className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border border-black/[0.06] bg-white p-1.5">
+                      <div className="flex max-h-48 min-w-0 flex-col gap-1 overflow-y-auto rounded-lg border border-black/[0.06] bg-white p-1.5">
                         {juejinColumns.map((col) => {
                           const isBound =
                             col.columnId === bindTarget.juejinColumnId
@@ -759,9 +883,16 @@ export default function CollectionsPage() {
                               type="button"
                               disabled={bindBusy || isBound}
                               onClick={() => handleBind(bindTarget.id, col.columnId)}
-                              className="flex items-center justify-between rounded-md px-2 py-1.5 text-left text-sm text-[#1C1C1E] hover:bg-[#F5F4F1] disabled:cursor-default disabled:text-[#B3B3B3]"
+                              className="flex min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm text-[#1C1C1E] hover:bg-[#F5F4F1] disabled:cursor-default disabled:text-[#B3B3B3]"
                             >
-                              <span className="truncate">{col.title}</span>
+                              <span className="flex min-w-0 flex-1 flex-col">
+                                <span className="block truncate">{col.title}</span>
+                                {col.abstract && (
+                                  <span className="block truncate text-xs text-[#6B7280]/70">
+                                    {col.abstract}
+                                  </span>
+                                )}
+                              </span>
                               {isBound && (
                                 <span className="shrink-0 text-xs text-green-600">
                                   已绑定

@@ -1,6 +1,4 @@
-import { ChatOpenAI } from "@langchain/openai"
-import { HumanMessage } from "@langchain/core/messages"
-import { getActiveConfig } from "@/lib/llm/model-config"
+import { generateCoverImage, resolveImageGenConfig } from "@/lib/llm/cover-gen"
 
 export const runtime = "nodejs"
 
@@ -13,10 +11,10 @@ interface TestRequest {
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined)
 
 /**
- * 测试连接。
+ * 测试连接（生图握手）。
  * - 无 body / 空 body：测当前生效配置（保持旧行为）。
  * - 传 { baseUrl, model, apiKey }：用临时参数测试，不落库，用于验证未保存的表单。
- *   注意：视觉模型通常用 data URL 传图，此处仅做纯文本握手以验证凭证与连通性。
+ *   走 /images/generations 最小生成验证凭证与生图能力，会真实产生一次生图费用。
  */
 export async function POST(request: Request) {
   try {
@@ -27,30 +25,16 @@ export async function POST(request: Request) {
       // 允许空 body（旧调用方式）
     }
 
-    const active = await getActiveConfig("vision")
-    const baseURL = str(body.baseUrl)?.trim() || active?.baseUrl ||
-      process.env.VISION_BASE_URL ||
-      "https://dashscope.aliyuncs.com/compatible-mode/v1"
-    const modelName = str(body.model)?.trim() || active?.model ||
-      process.env.VISION_MODEL || "qwen-vl-max"
-    const apiKey = str(body.apiKey)?.trim() || active?.apiKey ||
-      process.env.LLM_API_KEY || process.env.QWEN_API_KEY
-
-    const llm = new ChatOpenAI({
-      modelName,
-      configuration: { baseURL },
-      apiKey,
-      temperature: 0.7,
-      maxRetries: 1,
-      timeout: 30_000,
-      maxTokens: 16,
+    const fallback = await resolveImageGenConfig()
+    await generateCoverImage("一只极简线条风格的对勾测试图标，纯色背景，无文字", {
+      baseUrl: str(body.baseUrl)?.trim() || fallback.baseUrl,
+      model: str(body.model)?.trim() || fallback.model,
+      apiKey: str(body.apiKey)?.trim() || fallback.apiKey,
     })
-    const response = await llm.invoke([new HumanMessage("hi")])
 
     return Response.json({
       success: true,
-      message: "视觉模型连接正常",
-      response: response.content,
+      message: "生图模型连接正常（已成功生成测试图）",
     })
   } catch (error) {
     const msg = error instanceof Error ? error.message : "未知错误"

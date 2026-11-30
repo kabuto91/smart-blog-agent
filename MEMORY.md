@@ -62,6 +62,7 @@
 - The web app's production routes must explicitly export `dynamic = "force-dynamic"` to ensure theme changes take effect immediately without requiring redeployment
 - Client components (marked with "use client") in the admin app must not import runtime functions that transitively depend on Node.js built-in modules (e.g., dns via Prisma/PostgreSQL client), as this will cause Turbopack compilation failure and break all admin routes
 - jsdom version must be locked to 26.1.0 with cssstyle override to 4.6.0 to avoid ESM/CJS require conflicts that cause Vercel server bundle loading failures
+- article-editor-dialog.tsx 采用「标题常驻置顶（text-2xl 无边框输入）+ 文章设置顶部折叠摘要条（展开后浮层收纳 slug/分类/摘要/封面/标签/合集）+ 源码/预览 1:1 分栏（<lg 切换标签）+ 底部操作栏（发布勾选在左、保存为唯一金色主按钮，掘金手动绑定/强制新增/解绑收进 DropdownMenu）」布局；字段长说明用 label title tooltip 承载而非挤在标签里；设置浮层使用 max-h + overflow-y-auto，避免 shrink-0 撑破容器或被 flex 压扁
 ## Engineering Conventions
 - content-renderer.ts handles dynamic content replacement by querying data-map attributes
 - theme-splitter.ts validates data-content coverage and triggers LLM revision for missing attributes
@@ -83,7 +84,7 @@
 - personal/page.tsx includes Juejin cookie management and test UI components
 - juejin-publisher/scripts/publish.mjs implements the article existence check and update/new logic
 - SKILL.md documents the Juejin publisher's detection mechanism
-- article-editor-dialog.tsx implements tag selection as a searchable dropdown with input filtering, showing up to 50 tags, displaying selected tags as removable gold capsules, and defaulting to expanded state
+- article-editor-dialog.tsx implements tag selection as a searchable dropdown with input filtering, showing up to 50 tags, displaying selected tags as removable gold capsules, and opening on focus instead of defaulting to expanded state
 - articles.ts includes replaceAllTagsWith function for bulk tag replacement with slug conflict handling (appending numeric suffixes)
 - POST /api/tags/import-from-juejin endpoint in tags/import-from-juejin/route.ts handles Juejin tag import and database replacement
 - meta-manager-dialog.tsx includes UI button for importing Juejin tags with confirmation
@@ -103,6 +104,12 @@
 - The web app's next.config.js must set outputFileTracingRoot to the repository root to ensure the core library is correctly included in deployment bundles
 - Shared core library functions that may be imported by client components must be split into separate modules that do not have transitive dependencies on Node.js/database modules (e.g., Prisma client)
 - Cross-tool shared memory protocol: MEMORY.md at repo root is the single source of project memory for Trae/WorkBuddy/opencode/Qoder; AGENTS.md defines the read/write protocol; scripts/merge-memory.ps1 (UTF-8 BOM required for PowerShell 5.1) bidirectionally merges MEMORY.md with Trae's project_memory.md by section union/dedup
+- article-editor-dialog.tsx tag search dropdown is rendered via createPortal with fixed positioning and opens above the input when vertical space is insufficient, so it is never clipped by the settings overlay's overflow-y-auto
+- article-editor-dialog.tsx supports Ctrl+V image paste: onPaste on the editor container catches bubbled textarea paste, pure helpers in lib/article-editor-paste.ts filter images/insert markdown, upload reuses /api/uploads via shared uploadImageFile() (also used by cover upload); tests in lib/article-editor-paste.test.ts
+- Upload dedupe uses SHA-256 of decoded bytes stored in uploads.content_hash (unique index uploads_content_hash_key); saveUpload no longer dedupes by filename; one-off historical backfill script is apps/admin/scripts/backfill-upload-hashes.mjs (already executed on 2026-11-30)
+- `POST /api/juejin/columns/push` is the single entry for collection→Juejin column sync: bound column → update, same-title column → bind+update, otherwise create; result columnId is written back to the collection; collections page create/edit/row button all reuse it
+- `fetchOwnColumns` exposes `cover` from `column_version.cover`; Juejin column import fills local `coverImage` only when empty so user-set covers are preserved
+- Shared `DialogContent` uses `grid-cols-[minmax(0,1fr)]` + `[&>*]:min-w-0` to stop long content expanding dialogs; every `truncate` flex child still needs its own `min-w-0`/`block` and a width-bounded ancestor
 ## Lessons Learned
 - koa-connect wrapper caused ctx leaks; native Koa middleware is required instead
 - Incorrect placement of data-map="body" outside its container leads to redundant sample content
@@ -128,3 +135,7 @@
 - pnpm may resolve TypeScript to older 5.x versions (e.g., 5.0.2) with stricter type narrowing that breaks existing code; use pnpm workspace overrides to lock TypeScript to 5.9.3 across the entire monorepo
 - Importing runtime functions that depend on Node.js/database modules (e.g., Prisma client) from a "use client" component in the admin app will cause Turbopack to attempt bundling Node.js built-in modules (e.g., `dns` via @prisma/adapter-pg → pg) for the browser, resulting in global compilation failure and all admin routes returning 500 errors; the fix is to split such pure functions into separate, database-free modules that client components can safely import
 - jsdom@30 and above introduce transitive pure ESM dependencies (e.g., @exodus/bytes via html-encoding-sniffer) that cannot be required in Vercel's Node.js runtime, causing the entire server bundle to fail to load and all routes to return 500 errors; the fix is to downgrade jsdom to 26.1.0 and add a pnpm override to lock cssstyle to 4.6.0 to preserve test compatibility
+- Juejin column create/edit endpoints cannot be captured reliably; column sync must use Playwright + reverse lookup by title/columnId; cover upload selectors are best-effort scored from publish.mjs and need real-cookie verification before release
+- Juejin column edit entry is NOT an "编辑" button: on the creator column list it is `a.column-link` → `.byte-dropdown .more` (···) → menu item 「修改介绍」; the modal submit button reads 「确认」 (not 「确定」/「保存」), and its inputs are `input[placeholder="请输入专栏名称"]` / `textarea[placeholder="请输入专栏简介"]` / a file input for 专栏封面
+- `create-column.mjs` standalone env loading must resolve PROJECT_ROOT six levels up from the scripts directory; four levels lands in apps/admin and silently skips .env.local/.env
+- Long URLs (e.g. signed cover URLs) must not be rendered raw inside dialog info cards: use a thumbnail plus a short status label, add `min-w-0`/`overflow-hidden` to the container, and hide broken images via onError so the dialog never overflows

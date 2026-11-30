@@ -3,7 +3,7 @@
 import { create } from "zustand"
 
 interface AppState {
-  /** 是否已配置视觉模型；null 表示尚未加载。 */
+  /** 是否已配置生图模型（视觉模型配置）；null 表示尚未加载。 */
   visionConfigured: boolean | null
   /** 全局能力是否已加载完成。 */
   visionLoaded: boolean

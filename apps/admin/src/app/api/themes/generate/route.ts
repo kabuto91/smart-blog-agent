@@ -78,14 +78,14 @@ export async function POST(request: Request) {
           if (!(await isVisionConfigured())) {
             visionSkipped = true
             finalMessage =
-              "[未配置视觉模型，已忽略所选参考图片的视觉分析]\n[用户需求]\n" +
+              "[未配置生图模型，已忽略所选参考图片的视觉分析]\n[用户需求]\n" +
               message
           } else {
             try {
               const analysis = await analyzeImage(upload.data, upload.mimeType)
               finalMessage = `[图片分析结果]\n${analysis}\n\n[用户需求]\n${message}`
             } catch {
-              // 如果视觉模型配置有问题，忽略图片分析，仅使用用户消息
+              // 如果生图模型配置有问题，忽略图片分析，仅使用用户消息
             }
           }
         }
@@ -124,7 +124,7 @@ export async function POST(request: Request) {
       if (visionSkipped) {
         send({
           type: "warn",
-          message: "未配置视觉模型，已忽略所选参考图片的视觉分析",
+          message: "未配置生图模型，已忽略所选参考图片的视觉分析",
         })
       }
       // 检查点持久化到 Supabase(Postgres)：进程重启/断线后仍可按 thread_id 恢复。

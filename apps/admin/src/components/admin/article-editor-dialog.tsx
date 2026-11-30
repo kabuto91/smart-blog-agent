@@ -1,6 +1,7 @@
 "use client"
 
-import { useState, useMemo, useRef } from "react"
+import { useState, useMemo, useRef, useEffect } from "react"
+import { createPortal } from "react-dom"
 import Editor from "react-simple-code-editor"
 import Prism from "prismjs"
 import "prismjs/components/prism-markdown"
@@ -15,18 +16,31 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from "@/components/ui/dropdown-menu"
+import {
   Loader2,
   ImagePlus,
-  Info,
+  MoreHorizontal,
   Plus,
   Upload,
   X,
-  ChevronDown,
-  ChevronRight,
   Sparkles,
   Send,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react"
 import { ArticleGenerateDialog } from "./article-generate-dialog"
+import { useAppStore } from "@/lib/store/app-store"
+import {
+  collectPastedImages,
+  imageMarkdown,
+  insertTextAtSelection,
+  type TextSelection,
+} from "@/lib/article-editor-paste"
 import { generateArticleSlug } from "@smart-blog/core/lib/article-slug"
 import type {
   ArticleListItem,
@@ -98,7 +112,6 @@ interface EditorChromeProps {
   inline: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
-  onConfirmClose?: () => void
   title: string
   children: React.ReactNode
 }
@@ -108,19 +121,12 @@ function EditorChrome({
   inline,
   open,
   onOpenChange,
-  onConfirmClose,
   title,
   children,
 }: EditorChromeProps) {
   if (inline) {
     return (
-      <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-black/[0.06] bg-white min-h-[60vh] max-h-[calc(100vh-150px)]">
-        <div className="flex items-center justify-between border-b border-black/[0.06] bg-[#F5F4F1] px-5 py-3">
-          <h2 className="text-base font-semibold text-[#1C1C1E]">{title}</h2>
-          <Button type="button" variant="outline" size="sm" onClick={() => onConfirmClose?.()}>
-            返回列表
-          </Button>
-        </div>
+      <div className="flex h-[calc(100dvh-150px)] min-h-[420px] flex-col overflow-hidden rounded-xl border border-black/[0.06] bg-white">
         {children}
       </div>
     )
@@ -167,6 +173,7 @@ export function ArticleEditorDialog({
   )
   const [uploading, setUploading] = useState(false)
   const [coverUploading, setCoverUploading] = useState(false)
+  const [coverGenerating, setCoverGenerating] = useState(false)
   const [saving, setSaving] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [unbinding, setUnbinding] = useState(false)
@@ -185,16 +192,62 @@ export function ArticleEditorDialog({
   const [newTagName, setNewTagName] = useState("")
   const [addingTag, setAddingTag] = useState(false)
   const [tagQuery, setTagQuery] = useState("")
-  const [tagOpen, setTagOpen] = useState(true)
+  const [tagOpen, setTagOpen] = useState(false)
+  const [settingsExpanded, setSettingsExpanded] = useState(false)
+  const [coverUrlOpen, setCoverUrlOpen] = useState(false)
+  const [tagDropdownStyle, setTagDropdownStyle] = useState<React.CSSProperties>({})
   const [newCollectionName, setNewCollectionName] = useState("")
   const [addingCollection, setAddingCollection] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
+  const pendingCursorRef = useRef<number | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const coverInputRef = useRef<HTMLInputElement>(null)
+  const tagInputRef = useRef<HTMLInputElement>(null)
   const editorTouchedRef = useRef(false)
-  // 新建文章默认展开元信息；编辑已有文章默认折叠，让正文编辑区获得最大空间
-  const [metaOpen, setMetaOpen] = useState(() => !article?.id)
+  const [showBindInput, setShowBindInput] = useState(false)
+  // 小屏（<lg）用标签页切换 源码/预览；设置始终固定在顶部折叠区
+  const [mobileTab, setMobileTab] = useState<"source" | "preview">("source")
   const [generateOpen, setGenerateOpen] = useState(false)
+
+  // 生图模型配置已生效时才展示「AI 生成封面」按钮
+  const visionConfigured = useAppStore((s) => s.visionConfigured)
+  const loadCapabilities = useAppStore((s) => s.loadCapabilities)
+  useEffect(() => {
+    void loadCapabilities()
+  }, [loadCapabilities])
+
+  // 标签下拉通过 portal 固定定位，避免被设置浮层的 overflow 裁切
+  useEffect(() => {
+    if (!tagOpen) return
+    function updatePosition() {
+      const rect = tagInputRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const spaceBelow = window.innerHeight - rect.bottom
+      if (spaceBelow >= 140) {
+        setTagDropdownStyle({
+          top: rect.bottom + 4,
+          left: rect.left,
+          width: rect.width,
+          maxHeight: Math.min(176, spaceBelow - 12),
+        })
+      } else {
+        const maxHeight = Math.min(176, Math.max(80, rect.top - 16))
+        setTagDropdownStyle({
+          top: Math.max(8, rect.top - maxHeight - 4),
+          left: rect.left,
+          width: rect.width,
+          maxHeight,
+        })
+      }
+    }
+    updatePosition()
+    window.addEventListener("resize", updatePosition)
+    window.addEventListener("scroll", updatePosition, true)
+    return () => {
+      window.removeEventListener("resize", updatePosition)
+      window.removeEventListener("scroll", updatePosition, true)
+    }
+  }, [tagOpen])
 
   const previewHtml = useMemo(
     () => (inline || open ? (marked.parse(content, { async: false }) as string) : ""),
@@ -280,39 +333,93 @@ export function ArticleEditorDialog({
     editorTouchedRef.current = true
   }
 
+  /** 复用现有 /api/uploads：FormData 上传，成功返回图片 URL */
+  async function uploadImageFile(file: File): Promise<string> {
+    const formData = new FormData()
+    formData.append("file", file)
+    const res = await fetch("/api/uploads", { method: "POST", body: formData })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || "上传失败")
+    return data.url
+  }
+
+  /** 上传前同步捕获光标，异步完成后用函数式更新插入，避免覆盖期间的编辑 */
+  function captureSelection(): TextSelection | null {
+    const ta = containerRef.current?.querySelector("textarea")
+    if (!editorTouchedRef.current || !ta) return null
+    return { start: ta.selectionStart, end: ta.selectionEnd }
+  }
+
+  function insertAtCursor(text: string, selection: TextSelection | null) {
+    setContent((prev) => {
+      const result = insertTextAtSelection(prev, text, selection)
+      pendingCursorRef.current = result.cursor
+      return result.content
+    })
+    requestAnimationFrame(() => {
+      const pos = pendingCursorRef.current
+      const ta = containerRef.current?.querySelector("textarea")
+      if (ta && pos !== null) {
+        ta.setSelectionRange(pos, pos)
+        ta.focus()
+        pendingCursorRef.current = null
+      }
+    })
+  }
+
   async function handleUpload(file: File) {
     setUploading(true)
     setError("")
-
-    const ta = containerRef.current?.querySelector("textarea")
-    const start = editorTouchedRef.current && ta ? ta.selectionStart : content.length
-    const end = editorTouchedRef.current && ta ? ta.selectionEnd : content.length
+    const selection = captureSelection()
 
     try {
-      const formData = new FormData()
-      formData.append("file", file)
-      const res = await fetch("/api/uploads", { method: "POST", body: formData })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "上传失败")
-
-      const imgMarkdown = `![${file.name.replace(/["\[\]]/g, "")}](${data.url})`
-      const next = content.slice(0, start) + imgMarkdown + content.slice(end)
-      setContent(next)
-
-      requestAnimationFrame(() => {
-        const ta = containerRef.current?.querySelector("textarea")
-        if (ta) {
-          const pos = start + imgMarkdown.length
-          ta.selectionStart = pos
-          ta.selectionEnd = pos
-          ta.focus()
-        }
-      })
+      const url = await uploadImageFile(file)
+      insertAtCursor(imageMarkdown(file, url), selection)
     } catch (e) {
       setError(e instanceof Error ? e.message : "上传失败")
     } finally {
       setUploading(false)
       if (fileInputRef.current) fileInputRef.current.value = ""
+    }
+  }
+
+  /** 剪贴板含图片时拦截默认粘贴，全部上传后按原顺序一次性插入光标处 */
+  async function handlePaste(e: React.ClipboardEvent<HTMLDivElement>) {
+    const files = collectPastedImages(Array.from(e.clipboardData.items))
+    if (files.length === 0) return
+    e.preventDefault()
+    if (uploading) return
+
+    const selection = captureSelection()
+    setUploading(true)
+    setError("")
+    try {
+      const results = await Promise.all(
+        files.map(async (file) => {
+          try {
+            return { file, url: await uploadImageFile(file), error: "" }
+          } catch (err) {
+            return {
+              file,
+              url: "",
+              error: err instanceof Error ? err.message : "上传失败",
+            }
+          }
+        })
+      )
+      const markdown = results
+        .filter((r) => r.url)
+        .map((r) => imageMarkdown(r.file, r.url))
+        .join("\n")
+      if (markdown) insertAtCursor(markdown, selection)
+
+      const failed = results.filter((r) => r.error)
+      if (failed.length > 0) {
+        const names = failed.map((r) => r.file.name || "image").join("、")
+        setError(`图片上传失败：${names}（${failed[0].error}）`)
+      }
+    } finally {
+      setUploading(false)
     }
   }
 
@@ -325,12 +432,7 @@ export function ArticleEditorDialog({
     setCoverUploading(true)
     setError("")
     try {
-      const formData = new FormData()
-      formData.append("file", file)
-      const res = await fetch("/api/uploads", { method: "POST", body: formData })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "上传失败")
-      setCoverImage(data.url)
+      setCoverImage(await uploadImageFile(file))
     } catch (e) {
       setError(e instanceof Error ? e.message : "上传失败")
     } finally {
@@ -342,6 +444,29 @@ export function ArticleEditorDialog({
   function handleCoverFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (file) handleCoverUpload(file)
+  }
+
+  async function handleGenerateCover() {
+    setCoverGenerating(true)
+    setError("")
+    try {
+      const res = await fetch("/api/articles/generate-cover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: title.trim(),
+          excerpt: excerpt.trim(),
+          content,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "生成封面失败")
+      setCoverImage(data.url)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "生成封面失败")
+    } finally {
+      setCoverGenerating(false)
+    }
   }
 
   async function handleSave() {
@@ -502,114 +627,155 @@ export function ArticleEditorDialog({
         inline={inline}
         open={open}
         onOpenChange={onOpenChange}
-        onConfirmClose={onConfirmClose}
         title={article ? "编辑文章" : "新建文章"}
       >
         <div
-          className={`flex flex-col gap-4 ${
-            inline ? "min-h-0 min-w-0 flex-1 px-5" : "max-h-[78vh]"
+          className={`flex min-h-0 flex-col gap-3 ${
+            inline
+              ? "min-w-0 flex-1 px-5 pt-3 pb-4"
+              : "h-[min(78vh,760px)] min-h-[520px] pt-2"
           }`}
         >
-            {/* Scrollable middle: metadata + editor + hints */}
-            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1">
-              {/* Collapsible metadata */}
-              <div className="rounded-lg border border-black/[0.06] bg-white">
-                <button
-                  type="button"
-                  onClick={() => setMetaOpen((v) => !v)}
-                  className="flex w-full items-center justify-between px-4 py-2.5 text-left"
+            {/* 标题常驻置顶 */}
+            <div className="flex shrink-0 items-center gap-3">
+              <Input
+                value={title}
+                onChange={(e) => handleTitleChange(e.target.value)}
+                placeholder="输入文章标题…"
+                className="h-auto min-w-0 flex-1 border-none bg-transparent px-0 py-1 text-2xl font-semibold shadow-none placeholder:font-normal placeholder:text-[#9CA3AF] focus-visible:ring-0"
+              />
+              <div className="flex shrink-0 items-center gap-2 pb-1">
+                <span className="hidden text-xs text-[#9CA3AF] sm:inline">
+                  {published ? "前台可见" : "草稿"}
+                </span>
+                {inline && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onConfirmClose?.()}
+                  >
+                    返回列表
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* 文章设置：默认折叠为一行摘要，展开时用浮层覆盖编辑区 */}
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (settingsExpanded) {
+                    setTagOpen(false)
+                    setCoverUrlOpen(false)
+                  }
+                  setSettingsExpanded((v) => !v)
+                }}
+                aria-expanded={settingsExpanded}
+                aria-controls="article-settings-panel"
+                className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-black/[0.06] bg-[#FAF9F6] px-3 py-2 text-left transition-colors hover:bg-[#F5F4F1]"
+              >
+                <span className="shrink-0 text-xs font-medium text-[#6B7280]">
+                  文章设置
+                </span>
+                <span className="h-3.5 w-px shrink-0 bg-black/[0.08]" />
+                <span className="max-w-[150px] truncate text-xs text-[#1C1C1E]">
+                  分类：
+                  {categories.find((c) => c.id === categoryId)?.name ?? "未分类"}
+                </span>
+                <span className="hidden shrink-0 text-xs text-[#1C1C1E] sm:inline">
+                  标签：{tagIds.length}
+                </span>
+                <span className="hidden shrink-0 text-xs text-[#1C1C1E] md:inline">
+                  封面：{coverImage ? "已设置" : "未设置"}
+                </span>
+                <span className="hidden min-w-0 flex-1 truncate text-xs text-[#9CA3AF] xl:inline">
+                  Slug：{slug}
+                </span>
+                <span className="ml-auto flex shrink-0 items-center gap-1 text-xs text-[#6B7280]">
+                  {settingsExpanded ? "收起" : "展开"}
+                  {settingsExpanded ? (
+                    <ChevronUp className="size-3.5" />
+                  ) : (
+                    <ChevronDown className="size-3.5" />
+                  )}
+                </span>
+              </button>
+              {settingsExpanded && (
+                <div
+                  id="article-settings-panel"
+                  className="absolute inset-x-0 top-full z-20 mt-2 max-h-[min(52vh,380px)] overflow-y-auto rounded-xl border border-black/[0.08] bg-white p-4 shadow-lg"
                 >
-                  <span className="text-sm font-medium text-[#1C1C1E]">文章信息</span>
-                  <span className="flex items-center gap-1 text-xs text-[#6B7280]">
-                    {metaOpen ? "点击折叠" : "点击展开"}
-                    {metaOpen ? (
-                      <ChevronDown className="size-3.5" />
-                    ) : (
-                      <ChevronRight className="size-3.5" />
-                    )}
-                  </span>
-                </button>
-                {metaOpen && (
-                  <div className="max-h-[40vh] overflow-y-auto border-t border-black/[0.06] p-4">
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-[#6B7280]">
-                  标题
-                </label>
-                <Input
-                  value={title}
-                  onChange={(e) => handleTitleChange(e.target.value)}
-                  placeholder="文章标题"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#6B7280]">
-                  Slug（博客链接，自动生成随机 id，需唯一）
-                </label>
-                <Input
-                  value={slug}
-                  onChange={(e) => setSlug(e.target.value)}
-                  placeholder="1760000000-a1b2c"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#6B7280]">
-                  分类
-                </label>
-                <select
-                  value={categoryId}
-                  onChange={(e) => setCategoryId(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-                >
-                  <option value="">未分类</option>
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-[#6B7280]">
-                  摘要（留空时自动从正文生成）
-                </label>
-                <Input
-                  value={excerpt}
-                  onChange={(e) => setExcerpt(e.target.value)}
-                  placeholder="文章摘要"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-[#6B7280]">
-                  封面图（有封面时列表卡片与详情页顶部展示，无封面时隐藏图片块）
-                </label>
-                <div className="flex items-start gap-3">
-                  <div className="flex aspect-video w-40 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-black/[0.06] bg-[#F9F9F8]">
-                    {coverImage ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={coverImage}
-                        alt="文章封面"
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <span className="text-xs text-[#9CA3AF]">暂无封面</span>
-                    )}
-                  </div>
-                  <div className="flex min-w-0 flex-1 flex-col gap-2">
-                    <Input
-                      value={coverImage}
-                      onChange={(e) => setCoverImage(e.target.value)}
-                      className="w-full"
-                      placeholder="输入封面图片链接或点击上传"
-                    />
-                    <div className="flex items-center gap-2">
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+
+                <div>
+                  <label
+                    className="mb-1 block text-xs font-medium text-[#6B7280]"
+                    title="博客链接，自动生成随机 id，需唯一"
+                  >
+                    Slug
+                  </label>
+                  <Input
+                    value={slug}
+                    onChange={(e) => setSlug(e.target.value)}
+                    placeholder="1760000000-a1b2c"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#6B7280]">
+                    分类
+                  </label>
+                  <select
+                    value={categoryId}
+                    onChange={(e) => setCategoryId(e.target.value)}
+                    className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                  >
+                    <option value="">未分类</option>
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#6B7280]">
+                    摘要
+                  </label>
+                  <Input
+                    value={excerpt}
+                    onChange={(e) => setExcerpt(e.target.value)}
+                    placeholder="留空时自动从正文生成"
+                  />
+                </div>
+                <div>
+                  <label
+                    className="mb-1 block text-xs font-medium text-[#6B7280]"
+                    title="有封面时列表卡片与详情页顶部展示，无封面时隐藏图片块"
+                  >
+                    封面图
+                  </label>
+                  <div className="flex items-start gap-3">
+                    <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-black/[0.06] bg-[#F9F9F8]">
+                      {coverImage ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={coverImage}
+                          alt="文章封面"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-xs text-[#9CA3AF]">未设置</span>
+                      )}
+                    </div>
+                    <div className="flex min-w-0 flex-1 flex-wrap gap-2">
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
                         onClick={() => coverInputRef.current?.click()}
-                        disabled={coverUploading}
+                        disabled={coverUploading || coverGenerating}
                         className="h-7"
                       >
                         {coverUploading ? (
@@ -618,6 +784,37 @@ export function ArticleEditorDialog({
                           <Upload className="size-3.5" />
                         )}
                         上传封面
+                      </Button>
+                      {visionConfigured === true && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={handleGenerateCover}
+                          disabled={coverGenerating || coverUploading}
+                          className="h-7"
+                          title="根据文章标题、摘要与正文自动 AI 生成封面图"
+                        >
+                          {coverGenerating ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Sparkles className="size-3.5" />
+                          )}
+                          {coverGenerating
+                            ? "生成中…"
+                            : coverImage
+                              ? "重新生成"
+                              : "AI 生成"}
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setCoverUrlOpen((v) => !v)}
+                        className="h-7 text-[#6B7280]"
+                      >
+                        手动链接
                       </Button>
                       {coverImage && (
                         <Button
@@ -628,324 +825,376 @@ export function ArticleEditorDialog({
                           className="h-7 text-red-400 hover:text-red-500"
                         >
                           <X className="size-3.5" />
-                          移除封面
+                          移除
                         </Button>
                       )}
-                      <input
-                        ref={coverInputRef}
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-                        onChange={handleCoverFileChange}
-                        className="hidden"
-                      />
                     </div>
                   </div>
-                </div>
-              </div>
-              <div className="sm:col-span-2">
-                <div className="mb-1 flex items-center justify-between">
-                  <label className="text-xs font-medium text-[#6B7280]">
-                    标签（输入搜索并选择，可多选）
-                  </label>
-                  {!addingTag ? (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => setAddingTag(true)}
-                      className="gap-0.5 text-[#E5A83D] hover:text-[#D4A035]"
-                    >
-                      <Plus className="size-3" />
-                      新建标签
-                    </Button>
-                  ) : (
-                    <div className="flex items-center gap-1">
-                      <Input
-                        value={newTagName}
-                        onChange={(e) => setNewTagName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault()
-                            handleAddTag()
-                          }
-                        }}
-                        placeholder="标签名称"
-                        className="h-6 w-32 px-2 text-xs"
-                        autoFocus
-                      />
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={handleAddTag}
-                        disabled={addingTag}
-                        className="text-[#E5A83D] hover:text-[#D4A035]"
-                      >
-                        {addingTag ? (
-                          <Loader2 className="size-3 animate-spin" />
-                        ) : (
-                          <Plus className="size-3" />
-                        )}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={() => {
-                          setAddingTag(false)
-                          setNewTagName("")
-                        }}
-                      >
-                        <X className="size-3" />
-                      </Button>
-                    </div>
+                  {coverUrlOpen && (
+                    <Input
+                      value={coverImage}
+                      onChange={(e) => setCoverImage(e.target.value)}
+                      className="mt-2 h-8"
+                      placeholder="输入封面图片链接"
+                    />
                   )}
-                </div>
-
-                {tags.some((t) => tagIds.includes(t.id)) && (
-                  <div className="mb-2 flex flex-wrap gap-1.5">
-                    {tags
-                      .filter((t) => tagIds.includes(t.id))
-                      .map((t) => (
-                        <span
-                          key={t.id}
-                          className="flex items-center gap-1 rounded-full border border-[#E5A83D] bg-[#E5A83D] px-2.5 py-0.5 text-xs text-[#181A1E]"
-                        >
-                          {t.name}
-                          <button
-                            type="button"
-                            onClick={() => toggleTag(t.id)}
-                            className="text-[#181A1E]/60 hover:text-[#181A1E]"
-                            aria-label={`移除标签 ${t.name}`}
-                          >
-                            <X className="size-3" />
-                          </button>
-                        </span>
-                      ))}
-                  </div>
-                )}
-
-                <div
-                  className="relative"
-                  onBlur={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node))
-                      setTagOpen(false)
-                  }}
-                >
-                  <Input
-                    value={tagQuery}
-                    onChange={(e) => setTagQuery(e.target.value)}
-                    onFocus={() => setTagOpen(true)}
-                    placeholder={
-                      tagIds.length
-                        ? `已选 ${tagIds.length} 个，输入标签名筛选…`
-                        : "输入标签名搜索选择…"
-                    }
-                    className="h-8 w-full"
-                  />
-                  {tagOpen && (
-                    <div className="absolute z-10 mt-1 max-h-44 w-full overflow-y-auto rounded-lg border border-black/[0.06] bg-white shadow-lg">
-                      {filteredTags.length > 0 ? (
-                        filteredTags.map((t) => (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => toggleTag(t.id)}
-                            className="flex w-full items-center justify-between px-2.5 py-1.5 text-left text-sm text-[#1C1C1E] hover:bg-[#F5F4F1]"
-                          >
-                            <span>{t.name}</span>
-                          </button>
-                        ))
-                      ) : (
-                        <p className="px-2.5 py-1.5 text-xs text-[#6B7280]/60">
-                          {tagQuery.trim()
-                            ? "无匹配标签，可点击右上角新建"
-                            : "无更多可选的标签"}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-              <div className="sm:col-span-2">
-                <div className="mb-1 flex items-center justify-between">
-                  <label className="text-xs font-medium text-[#6B7280]">
-                    合集（点击切换，可多选）
-                  </label>
-                  {!addingCollection ? (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => setAddingCollection(true)}
-                      className="gap-0.5 text-[#E5A83D] hover:text-[#D4A035]"
-                    >
-                      <Plus className="size-3" />
-                      新建合集
-                    </Button>
-                  ) : (
-                    <div className="flex items-center gap-1">
-                      <Input
-                        value={newCollectionName}
-                        onChange={(e) => setNewCollectionName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault()
-                            handleAddCollection()
-                          }
-                        }}
-                        placeholder="合集名称"
-                        className="h-6 w-32 px-2 text-xs"
-                        autoFocus
-                      />
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={handleAddCollection}
-                        disabled={addingCollection}
-                        className="text-[#E5A83D] hover:text-[#D4A035]"
-                      >
-                        {addingCollection ? (
-                          <Loader2 className="size-3 animate-spin" />
-                        ) : (
-                          <Plus className="size-3" />
-                        )}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={() => {
-                          setAddingCollection(false)
-                          setNewCollectionName("")
-                        }}
-                      >
-                        <X className="size-3" />
-                      </Button>
-                    </div>
-                  )}
-                </div>
-                {collections.length > 0 || collectionIds.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {collections.map((c) => {
-                      const selected = collectionIds.includes(c.id)
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => toggleCollection(c.id)}
-                          className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
-                            selected
-                              ? "border-[#E5A83D] bg-[#E5A83D] text-[#181A1E]"
-                              : "border-black/[0.08] bg-white text-[#6B7280] hover:border-[#E5A83D]/40"
-                          }`}
-                        >
-                          {c.name}
-                        </button>
-                      )
-                    })}
-                  </div>
-                ) : (
-                  <p className="text-xs text-[#6B7280]/60">
-                    暂无合集，可点击右上角新建
-                  </p>
-                )}
-              </div>
-            </div>
-            </div>
-            )}
-            </div>
-
-            {/* Editor split */}
-            <div className="flex min-h-[42vh] flex-1 gap-4">
-              {/* Left: code editor */}
-              <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-black/[0.06] bg-white">
-                <div className="flex items-center justify-between border-b border-black/[0.06] bg-[#F5F4F1] px-3 py-1.5">
-                  <span className="text-xs text-[#6B7280]">Markdown 源码</span>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setGenerateOpen(true)}
-                      className="h-6 gap-1 text-xs text-[#E5A83D] hover:text-[#D4A035]"
-                    >
-                      <Sparkles className="size-3" />
-                      AI 生成正文
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={uploading}
-                      className="h-6 gap-1 text-xs text-[#E5A83D] hover:text-[#D4A035]"
-                    >
-                      {uploading ? (
-                        <Loader2 className="size-3 animate-spin" />
-                      ) : (
-                        <ImagePlus className="size-3" />
-                      )}
-                      上传图片
-                    </Button>
-                  </div>
                   <input
-                    ref={fileInputRef}
+                    ref={coverInputRef}
                     type="file"
                     accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-                    onChange={handleFileChange}
+                    onChange={handleCoverFileChange}
                     className="hidden"
                   />
                 </div>
-                <div
-                  ref={containerRef}
-                  className="min-h-0 flex-1 overflow-auto bg-[#FCFCFA]"
-                >
-                  <Editor
-                    className="md-editor"
-                    value={content}
-                    onValueChange={handleCodeChange}
-                    highlight={highlightMarkdown}
-                    onFocus={trackSelection}
-                    padding={16}
-                    textareaClassName="focus:outline-none"
-                    style={{
-                      fontFamily:
-                        '"SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace',
-                      fontSize: 13,
-                      lineHeight: 1.7,
-                      minHeight: "100%",
-                    }}
-                  />
-                </div>
-              </div>
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label
+                      className="text-xs font-medium text-[#6B7280]"
+                      title="输入搜索并选择，可多选"
+                    >
+                      标签
+                    </label>
+                    {!addingTag ? (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => setAddingTag(true)}
+                        className="gap-0.5 text-[#E5A83D] hover:text-[#D4A035]"
+                      >
+                        <Plus className="size-3" />
+                        新建标签
+                      </Button>
+                    ) : (
+                      <div className="flex items-center gap-1">
+                        <Input
+                          value={newTagName}
+                          onChange={(e) => setNewTagName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault()
+                              handleAddTag()
+                            }
+                          }}
+                          placeholder="标签名称"
+                          className="h-6 w-32 px-2 text-xs"
+                          autoFocus
+                        />
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={handleAddTag}
+                          disabled={addingTag}
+                          className="text-[#E5A83D] hover:text-[#D4A035]"
+                        >
+                          {addingTag ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : (
+                            <Plus className="size-3" />
+                          )}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={() => {
+                            setAddingTag(false)
+                            setNewTagName("")
+                          }}
+                        >
+                          <X className="size-3" />
+                        </Button>
+                      </div>
+                    )}
+                  </div>
 
-              {/* Right: preview */}
-              <div className="flex w-1/2 min-w-0 flex-col overflow-hidden rounded-lg border border-black/[0.06] bg-white">
-                <div className="border-b border-black/[0.06] bg-[#F5F4F1] px-3 py-1.5">
+                  {tags.some((t) => tagIds.includes(t.id)) && (
+                    <div className="mb-2 flex flex-wrap gap-1.5">
+                      {tags
+                        .filter((t) => tagIds.includes(t.id))
+                        .map((t) => (
+                          <span
+                            key={t.id}
+                            className="flex items-center gap-1 rounded-full border border-[#E5A83D] bg-[#E5A83D] px-2.5 py-0.5 text-xs text-[#181A1E]"
+                          >
+                            {t.name}
+                            <button
+                              type="button"
+                              onClick={() => toggleTag(t.id)}
+                              className="text-[#181A1E]/60 hover:text-[#181A1E]"
+                              aria-label={`移除标签 ${t.name}`}
+                            >
+                              <X className="size-3" />
+                            </button>
+                          </span>
+                        ))}
+                    </div>
+                  )}
+
+                  <div
+                    className="relative"
+                    onBlur={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node))
+                        setTagOpen(false)
+                    }}
+                  >
+                    <Input
+                      ref={tagInputRef}
+                      value={tagQuery}
+                      onChange={(e) => setTagQuery(e.target.value)}
+                      onFocus={() => setTagOpen(true)}
+                      placeholder={
+                        tagIds.length
+                          ? `已选 ${tagIds.length} 个，输入标签名筛选…`
+                          : "输入标签名搜索选择…"
+                      }
+                      className="h-8 w-full"
+                    />
+                    {tagOpen &&
+                      typeof document !== "undefined" &&
+                      createPortal(
+                        <div
+                          data-tag-dropdown=""
+                          style={tagDropdownStyle}
+                          onMouseDown={(e) => e.preventDefault()}
+                          className="fixed z-[70] overflow-y-auto rounded-lg border border-black/[0.06] bg-white shadow-lg"
+                        >
+                          {filteredTags.length > 0 ? (
+                            filteredTags.map((t) => (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => toggleTag(t.id)}
+                                className="flex w-full items-center justify-between px-2.5 py-1.5 text-left text-sm text-[#1C1C1E] hover:bg-[#F5F4F1]"
+                              >
+                                <span>{t.name}</span>
+                              </button>
+                            ))
+                          ) : (
+                            <p className="px-2.5 py-1.5 text-xs text-[#6B7280]/60">
+                              {tagQuery.trim()
+                                ? "无匹配标签，可点击右上角新建"
+                                : "无更多可选的标签"}
+                            </p>
+                          )}
+                        </div>,
+                        document.body
+                      )}
+                  </div>
+                </div>
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label
+                      className="text-xs font-medium text-[#6B7280]"
+                      title="点击切换，可多选"
+                    >
+                      合集
+                    </label>
+                    {!addingCollection ? (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => setAddingCollection(true)}
+                        className="gap-0.5 text-[#E5A83D] hover:text-[#D4A035]"
+                      >
+                        <Plus className="size-3" />
+                        新建合集
+                      </Button>
+                    ) : (
+                      <div className="flex items-center gap-1">
+                        <Input
+                          value={newCollectionName}
+                          onChange={(e) => setNewCollectionName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault()
+                              handleAddCollection()
+                            }
+                          }}
+                          placeholder="合集名称"
+                          className="h-6 w-32 px-2 text-xs"
+                          autoFocus
+                        />
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={handleAddCollection}
+                          disabled={addingCollection}
+                          className="text-[#E5A83D] hover:text-[#D4A035]"
+                        >
+                          {addingCollection ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : (
+                            <Plus className="size-3" />
+                          )}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={() => {
+                            setAddingCollection(false)
+                            setNewCollectionName("")
+                          }}
+                        >
+                          <X className="size-3" />
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                  {collections.length > 0 || collectionIds.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {collections.map((c) => {
+                        const selected = collectionIds.includes(c.id)
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => toggleCollection(c.id)}
+                            className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                              selected
+                                ? "border-[#E5A83D] bg-[#E5A83D] text-[#181A1E]"
+                                : "border-black/[0.08] bg-white text-[#6B7280] hover:border-[#E5A83D]/40"
+                            }`}
+                          >
+                            {c.name}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#6B7280]/60">
+                      暂无合集，可点击右上角新建
+                    </p>
+                  )}
+                </div>
+              
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 小屏标签切换：<lg 时一次只展示一个区域 */}
+            <div className="flex shrink-0 gap-1 rounded-lg bg-[#F5F4F1] p-1 lg:hidden">
+              {([
+                ["source", "Markdown 源码"],
+                ["preview", "实时预览"],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setMobileTab(key)}
+                  className={`flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                    mobileTab === key
+                      ? "bg-white text-[#1C1C1E] shadow-sm"
+                      : "text-[#6B7280] hover:text-[#1C1C1E]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {/* 主体：源码 | 预览 */}
+            <div className="flex min-h-0 flex-1 gap-3 overflow-hidden max-lg:flex-col">
+              {/* Left: code editor */}
+              <div
+                className={`min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-black/[0.06] bg-white ${
+                  mobileTab === "source" ? "flex" : "hidden lg:flex"
+                }`}
+              >
+                <div className="flex items-center justify-between border-b border-black/[0.06] px-3 py-1.5">
+                    <span className="text-xs text-[#6B7280]">Markdown 源码</span>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setGenerateOpen(true)}
+                        className="h-6 gap-1 text-xs text-[#E5A83D] hover:text-[#D4A035]"
+                        title="根据主题与写作要求生成文章正文"
+                      >
+                        <Sparkles className="size-3" />
+                        AI 生成
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={uploading}
+                        className="h-6 gap-1 text-xs text-[#E5A83D] hover:text-[#D4A035]"
+                        title="图片会以 markdown 语法插入光标处（编辑器未聚焦时追加到末尾）；也支持直接 Ctrl+V 粘贴图片"
+                      >
+                        {uploading ? (
+                          <Loader2 className="size-3 animate-spin" />
+                        ) : (
+                          <ImagePlus className="size-3" />
+                        )}
+                        插图
+                      </Button>
+                    </div>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                      onChange={handleFileChange}
+                      className="hidden"
+                    />
+                  </div>
+                  <div
+                    ref={containerRef}
+                    onPaste={handlePaste}
+                    className="min-h-0 flex-1 overflow-auto bg-[#FCFCFA]"
+                  >
+                    <Editor
+                      className="md-editor"
+                      value={content}
+                      onValueChange={handleCodeChange}
+                      highlight={highlightMarkdown}
+                      onFocus={trackSelection}
+                      padding={16}
+                      textareaClassName="focus:outline-none"
+                      style={{
+                        fontFamily:
+                          '"SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace',
+                        fontSize: 13,
+                        lineHeight: 1.7,
+                        minHeight: "100%",
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* Right: preview */}
+                <div
+                  className={`min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-black/[0.06] bg-white ${
+                    mobileTab === "preview" ? "flex" : "hidden lg:flex"
+                  }`}
+                >
+                <div className="border-b border-black/[0.06] px-3 py-1.5">
                   <span className="text-xs text-[#6B7280]">实时预览</span>
                 </div>
-                <div className="article-preview min-h-0 flex-1 overflow-auto bg-white p-6">
+                <div className="article-preview min-h-0 flex-1 overflow-auto bg-white p-4">
                   {previewHtml ? (
-                    <div
-                      dangerouslySetInnerHTML={{ __html: previewHtml }}
-                    />
+                    <div dangerouslySetInnerHTML={{ __html: previewHtml }} />
                   ) : (
                     <p className="text-sm text-[#6B7280]/60">
                       在左侧输入 markdown，右侧实时预览渲染效果
                     </p>
                   )}
                 </div>
+                </div>
+            </div>
+
+            {/* 状态提示条 */}
+            {error && (
+              <div className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-500">
+                {error}
               </div>
-            </div>
-
-            <p className="flex items-start gap-1.5 text-xs text-[#6B7280]">
-              <Info className="mt-0.5 size-3 shrink-0" />
-              支持 GitHub 风格 markdown；上传的图片会以 markdown 语法插入光标处（编辑器未聚焦时追加到末尾）
-            </p>
-            </div>
-
-            {error && <p className="text-sm text-red-500">{error}</p>}
+            )}
 
             {publishResult && (
-              <div className="rounded-lg border border-black/[0.06] bg-white p-3 text-sm">
+              <div className="shrink-0 rounded-lg border border-black/[0.06] bg-white px-3 py-2 text-sm">
                 {publishResult.error ? (
                   <p className="text-red-500">{publishResult.error}</p>
                 ) : (
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <p className="text-[#1C1C1E]">
                       {publishResult.message || (
                         <>
@@ -969,127 +1218,149 @@ export function ArticleEditorDialog({
               </div>
             )}
 
-            {/* Footer */}
-            <div className="flex justify-end gap-3 border-t border-black/[0.06] pt-4 pb-1">
-              <div className="mr-auto flex flex-col gap-1.5">
-                <label className="flex cursor-pointer items-center gap-2 text-sm text-[#6B7280]">
+            {showBindInput && (
+              <div className="flex shrink-0 items-center gap-2 rounded-lg border border-black/[0.06] bg-[#FAF9F6] px-3 py-2">
+                <Input
+                  value={bindInput}
+                  onChange={(e) => setBindInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault()
+                      handleBindJuejin()
+                    }
+                  }}
+                  placeholder="粘贴掘金文章链接或 ID 手动绑定"
+                  className="h-7 min-w-0 flex-1 px-2 text-xs"
+                  autoFocus
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleBindJuejin}
+                  disabled={binding || !bindInput.trim()}
+                  className="h-7"
+                >
+                  {binding ? "绑定中…" : "绑定"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => {
+                    setShowBindInput(false)
+                    setBindInput("")
+                  }}
+                  aria-label="取消绑定"
+                >
+                  <X className="size-3" />
+                </Button>
+              </div>
+            )}
+
+            {/* 底部操作栏 */}
+            <div className="flex shrink-0 items-center justify-between gap-3 border-t border-black/[0.06] pt-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <label className="flex shrink-0 cursor-pointer items-center gap-2 text-sm text-[#6B7280]">
                   <input
                     type="checkbox"
                     checked={published}
                     onChange={(e) => setPublished(e.target.checked)}
                     className="size-4 accent-[#E5A83D]"
                   />
-                  发布（勾选后博客前台可见）
+                  发布到博客
                 </label>
-                {article?.id && (
-                  <div className="flex items-center gap-2 text-xs">
-                    {juejinArticleId ? (
-                      <>
-                        <span className="text-[#6B7280]">掘金已绑定：</span>
-                        <a
-                          href={`https://juejin.cn/post/${juejinArticleId}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-[#E5A83D] underline"
-                        >
-                          #{juejinArticleId}
-                        </a>
-                        <span className="text-[#6B7280]/60">
-                          （再次发布将自动更新该文章）
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleUnbindJuejin}
-                          disabled={unbinding || publishing}
-                          className="text-red-400 underline-offset-2 hover:text-red-500 hover:underline"
-                        >
-                          {unbinding ? "解除中…" : "解除绑定"}
-                        </button>
-                      </>
-                    ) : (
-                      <div className="flex flex-col gap-1">
-                        <span className="text-[#6B7280]/60">
-                          尚未发布到掘金
-                        </span>
-                        <div className="flex items-center gap-1">
-                          <Input
-                            value={bindInput}
-                            onChange={(e) => setBindInput(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault()
-                                handleBindJuejin()
-                              }
-                            }}
-                            placeholder="粘贴掘金文章链接或 ID 手动绑定"
-                            className="h-6 w-56 px-2 text-xs"
-                          />
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={handleBindJuejin}
-                            disabled={binding || !bindInput.trim()}
-                            className="h-6 px-2 text-xs text-[#E5A83D] hover:text-[#D4A035]"
-                          >
-                            {binding ? "绑定中…" : "绑定"}
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                {article?.id && juejinArticleId && (
+                  <a
+                    href={`https://juejin.cn/post/${juejinArticleId}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hidden max-w-[180px] truncate text-xs text-[#9CA3AF] underline-offset-2 hover:underline sm:inline"
+                    title="掘金已绑定，再次发布将更新该文章"
+                  >
+                    掘金 #{juejinArticleId}
+                  </a>
                 )}
               </div>
-              {juejinArticleId && (
+              <div className="flex shrink-0 items-center gap-2">
+                {article?.id && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <button
+                          type="button"
+                          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-input text-[#6B7280] outline-none hover:bg-muted hover:text-[#1C1C1E]"
+                          aria-label="掘金操作"
+                          title="手动绑定 / 强制新增 / 解除绑定"
+                        >
+                          <MoreHorizontal className="size-4" />
+                        </button>
+                      }
+                    />
+                    <DropdownMenuContent align="end" className="w-48">
+                      {!juejinArticleId && (
+                        <DropdownMenuItem onClick={() => setShowBindInput(true)}>
+                          手动绑定掘金文章
+                        </DropdownMenuItem>
+                      )}
+                      {juejinArticleId && (
+                        <>
+                          <DropdownMenuItem onClick={handleForceNewPublish}>
+                            强制新增掘金文章
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onClick={handleUnbindJuejin}
+                            disabled={unbinding || publishing}
+                          >
+                            {unbinding ? "解除中…" : "解除掘金绑定"}
+                          </DropdownMenuItem>
+                        </>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
                 <Button
                   variant="outline"
-                  onClick={handleForceNewPublish}
+                  onClick={() => handlePublishToJuejin(false)}
                   disabled={publishing || unbinding || !article?.id}
+                  title={
+                    juejinArticleId
+                      ? "自动更新已绑定的掘金文章（不存在则自动新增）"
+                      : article?.id
+                        ? "自动发布到掘金"
+                        : "请先保存文章"
+                  }
                   className="gap-1.5"
-                  title="忽略现有绑定，强制新增一篇掘金文章"
                 >
-                  强制新增
+                  {publishing ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Send className="size-4" />
+                  )}
+                  {publishing
+                    ? "发布中…"
+                    : juejinArticleId
+                      ? "更新到掘金"
+                      : "发布到掘金"}
                 </Button>
-              )}
-              <Button
-                variant="outline"
-                onClick={() => handlePublishToJuejin(false)}
-                disabled={publishing || unbinding || !article?.id}
-                title={
-                  juejinArticleId
-                    ? "自动更新已绑定的掘金文章（不存在则自动新增）"
-                    : article?.id
-                      ? "自动发布到掘金"
-                      : "请先保存文章"
-                }
-                className="gap-1.5"
-              >
-                {publishing ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <Send className="size-4" />
+                {!inline && (
+                  <Button variant="outline" onClick={() => onOpenChange?.(false)}>
+                    取消
+                  </Button>
                 )}
-                {publishing
-                  ? "发布中…"
-                  : juejinArticleId
-                    ? "更新到掘金"
-                    : "发布到掘金"}
-              </Button>
-              {!inline && (
-                <Button variant="outline" onClick={() => onOpenChange?.(false)}>
-                  取消
+                <Button
+                  onClick={handleSave}
+                  disabled={saving}
+                  className="bg-[#E5A83D] text-[#181A1E] hover:bg-[#D4A035]"
+                >
+                  {saving ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    "保存"
+                  )}
                 </Button>
-              )}
-              <Button onClick={handleSave}
-                disabled={saving}
-                className="bg-[#E5A83D] text-[#181A1E] hover:bg-[#D4A035]"
-              >
-                {saving ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  "保存"
-                )}
-              </Button>
+              </div>
             </div>
           </div>
 

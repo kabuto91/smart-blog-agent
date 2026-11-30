@@ -983,14 +983,14 @@ export function ThemeGenerateDialog({
                       </div>
                       <span className="text-xs text-[#6B7280]">
                         {visionConfigured === false
-                          ? "图片已选择，但未配置视觉模型，将不进行视觉分析"
+                          ? "图片已选择，但未配置生图模型，将不进行视觉分析"
                           : "图片已选择，发送时将分析"}
                       </span>
                     </div>
                   )}
                   {visionConfigured === false && !selectedImage && (
                     <p className="mb-2 text-xs text-[#6B7280]">
-                      未配置视觉模型，上传的参考图片将被忽略
+                      未配置生图模型，上传的参考图片将被忽略
                     </p>
                   )}
                   <Textarea

@@ -39,17 +39,25 @@ export async function POST() {
       // 同名合集存在 → 绑定
       const byName = await prisma.collection.findFirst({
         where: { name: col.title },
-        select: { id: true },
+        select: { id: true, coverImage: true },
       })
       if (byName) {
         await bindCollectionJuejinColumn(byName.id, col.columnId)
+        // 与掘金对齐：本地封面为空时补上掘金专栏封面，不覆盖用户已设置的封面
+        if (!byName.coverImage && col.cover) {
+          await prisma.collection.update({
+            where: { id: byName.id },
+            data: { coverImage: col.cover },
+          })
+        }
         bound++
         continue
       }
-      // 否则新建合集并绑定
+      // 否则新建合集并绑定，封面沿用掘金专栏封面
       const created = await createCollection({
         name: col.title,
         description: col.abstract,
+        coverImage: col.cover,
       })
       await bindCollectionJuejinColumn(created.id, col.columnId)
       imported++

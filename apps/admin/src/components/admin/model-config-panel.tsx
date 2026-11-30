@@ -5,6 +5,7 @@ import {
   Bot,
   Eye as EyeIcon,
   EyeOff,
+  Image as ImageIcon,
   Loader2,
   Pencil,
   Plus,
@@ -71,7 +72,7 @@ type TestResult = { success: boolean; message: string } | null
 export function ModelConfigPanel({ kind, title, description, testSuccessMessage }: Props) {
   const apiBase = kind === "llm" ? "/api/llm-config" : "/api/vision-config"
   const providers = getProviders(kind)
-  const Icon = kind === "llm" ? Bot : EyeIcon
+  const Icon = kind === "llm" ? Bot : ImageIcon
 
   const [configs, setConfigs] = useState<ModelConfigView[]>([])
   const [activeId, setActiveId] = useState<number | null>(null)
@@ -86,6 +87,8 @@ export function ModelConfigPanel({ kind, title, description, testSuccessMessage 
 
   const [busyId, setBusyId] = useState<number | null>(null)
   const [testResult, setTestResult] = useState<TestResult>(null)
+  // 当前表单参数是否已通过「测试连接」；通过后才允许保存
+  const [testPassed, setTestPassed] = useState(false)
   const [showApiKey, setShowApiKey] = useState(false)
 
   const load = useCallback(async () => {
@@ -123,6 +126,7 @@ export function ModelConfigPanel({ kind, title, description, testSuccessMessage 
     setForm({ ...EMPTY_FORM, provider: first?.id ?? "custom", baseUrl: first?.baseUrl ?? "" })
     setFormError("")
     setTestResult(null)
+    setTestPassed(false)
     setShowApiKey(false)
     setDialogOpen(true)
   }
@@ -132,12 +136,14 @@ export function ModelConfigPanel({ kind, title, description, testSuccessMessage 
     setForm(formFromConfig(config))
     setFormError("")
     setTestResult(null)
+    setTestPassed(false)
     setShowApiKey(false)
     setDialogOpen(true)
   }
 
   function updateForm(key: keyof FormState, value: string) {
     setForm((prev) => ({ ...prev, [key]: value }))
+    setTestPassed(false)
   }
 
   /** 选供应商时联动填充 Base URL 与首个候选模型。 */
@@ -149,9 +155,14 @@ export function ModelConfigPanel({ kind, title, description, testSuccessMessage 
       baseUrl: preset?.baseUrl ?? prev.baseUrl,
       model: preset?.models[0] ?? prev.model,
     }))
+    setTestPassed(false)
   }
 
   async function handleSave() {
+    if (!testPassed) {
+      setFormError("请先「测试连接」通过后再保存")
+      return
+    }
     if (!form.model.trim()) {
       setFormError("模型名称不能为空")
       return
@@ -212,6 +223,7 @@ export function ModelConfigPanel({ kind, title, description, testSuccessMessage 
   /** 测试用当前表单的临时参数（不落库）；编辑时 apiKey 留空则回退已保存密钥。 */
   async function handleTest() {
     setTestResult(null)
+    setTestPassed(false)
     setBusyId(editingId ?? -1)
     try {
       const res = await fetch(`${apiBase}/test`, {
@@ -224,9 +236,9 @@ export function ModelConfigPanel({ kind, title, description, testSuccessMessage 
         }),
       })
       const data = (await res.json()) as TestResult
-      setTestResult(
-        data?.success ? { success: true, message: testSuccessMessage } : data
-      )
+      const passed = Boolean(data?.success)
+      setTestResult(passed ? { success: true, message: testSuccessMessage } : data)
+      setTestPassed(passed)
     } catch {
       setTestResult({ success: false, message: "网络请求失败" })
     } finally {
@@ -436,6 +448,11 @@ export function ModelConfigPanel({ kind, title, description, testSuccessMessage 
             </div>
 
             {formError && <p className="text-xs text-red-600">{formError}</p>}
+            {!testPassed && (
+              <p className="text-xs text-[#6B7280]">
+                请先「测试连接」通过，之后才能保存；修改任一参数后需重新测试
+              </p>
+            )}
             {testResult && (
               <p className={`text-xs ${testResult.success ? "text-green-600" : "text-red-600"}`}>
                 {testResult.message}
@@ -450,7 +467,8 @@ export function ModelConfigPanel({ kind, title, description, testSuccessMessage 
             </Button>
             <Button
               onClick={handleSave}
-              disabled={saving}
+              disabled={saving || !testPassed}
+              title={testPassed ? undefined : "请先「测试连接」通过后再保存"}
               className="bg-[#E5A83D] text-[#181A1E] hover:bg-[#D4A035]"
             >
               {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}

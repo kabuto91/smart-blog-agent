@@ -77,9 +77,9 @@ export default function PersonalPage() {
       <div className="mt-6">
         <ModelConfigPanel
           kind="vision"
-          title="视觉模型配置"
-          description="用于分析上传图片并生成主题，支持多套配置切换"
-          testSuccessMessage="视觉模型连接正常"
+          title="生图模型配置"
+          description="用于根据文章内容 AI 生成封面图，也用于主题生成时的参考图分析，支持多套配置切换"
+          testSuccessMessage="生图模型连接正常"
         />
       </div>
 

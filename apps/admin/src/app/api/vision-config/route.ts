@@ -25,7 +25,7 @@ function parseInput(body: ConfigRequest) {
   }
 }
 
-/** 列出全部视觉模型配置（密钥打码）与当前生效 id。 */
+/** 列出全部生图模型配置（原视觉模型配置；密钥打码）与当前生效 id。 */
 export async function GET() {
   try {
     const [configs, configured] = await Promise.all([

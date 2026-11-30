@@ -151,7 +151,7 @@ export function UrlGenerateDialog({
           <DialogTitle className="flex items-center gap-2 pb-3 text-[#1C1C1E]">
             <Sparkles className="size-4 text-[#E5A83D]" />
             生成页面
-            <span className="truncate rounded-md bg-[#F5F4F1] px-2 py-0.5 text-xs font-normal text-[#6B7280]">
+            <span className="min-w-0 truncate rounded-md bg-[#F5F4F1] px-2 py-0.5 text-xs font-normal text-[#6B7280]">
               {url || "/new-page"}
             </span>
           </DialogTitle>

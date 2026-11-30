@@ -13,6 +13,8 @@ export interface JuejinColumn {
   columnId: string
   title: string
   abstract: string | null
+  /** 掘金专栏封面地址（column_version.cover），用于与本地合集 coverImage 对齐 */
+  cover: string | null
   /** 审核状态；与业务无关，仅为透传，便于调试 */
   status: number | null
 }
@@ -93,6 +95,7 @@ export async function fetchOwnColumns(
         columnId: id,
         title,
         abstract: item.column_version?.content?.trim() || null,
+        cover: item.column_version?.cover?.trim() || null,
         status: item.column?.status ?? null,
       })
     }
