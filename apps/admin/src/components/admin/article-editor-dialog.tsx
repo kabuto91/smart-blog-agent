@@ -1369,16 +1369,19 @@ export function ArticleEditorDialog({
       </EditorChrome>
 
     <ArticleGenerateDialog
+      key={generateOpen ? "generate-open" : "generate-closed"}
       open={generateOpen}
       onOpenChange={setGenerateOpen}
       title={title}
       content={content}
-      onApply={({ content: nextContent, title: nextTitle, excerpt: nextExcerpt }) => {
+      visionConfigured={visionConfigured}
+      onApply={({ content: nextContent, title: nextTitle, excerpt: nextExcerpt, coverImage }) => {
         setContent(nextContent)
         if (nextTitle) {
           setTitle(nextTitle)
         }
         if (nextExcerpt) setExcerpt(nextExcerpt)
+        if (coverImage) setCoverImage(coverImage)
       }}
     />
     </>

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useMemo } from "react"
+import { useState, useMemo } from "react"
 import { marked } from "marked"
 import {
   Dialog,
@@ -17,6 +17,8 @@ interface ArticleGenerateDialogProps {
   onOpenChange: (open: boolean) => void
   title: string
   content: string
+  /** 生图模型是否已配置；未配置时禁用「同时生成封面」 */
+  visionConfigured?: boolean | null
   onApply: (result: GeneratedArticleResult) => void
 }
 
@@ -27,6 +29,35 @@ export interface GeneratedArticleResult {
   content: string
   title?: string
   excerpt?: string
+  /** 同时生成封面时回填的 /api/uploads/{id} 地址 */
+  coverImage?: string
+}
+
+/** 用本次生成结果构造封面生成请求；标题/摘要缺失时仍可凭正文生成。 */
+export function buildCoverRequest(result: GeneratedArticleResult) {
+  return {
+    title: result.title ?? "",
+    excerpt: result.excerpt ?? "",
+    content: result.content,
+  }
+}
+
+/** 根据本次生成结果请求封面；失败不抛错，以 error 返回，便于正文照常插入。 */
+export async function requestGeneratedCover(
+  result: GeneratedArticleResult
+): Promise<{ url?: string; error?: string }> {
+  try {
+    const res = await fetch("/api/articles/generate-cover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(buildCoverRequest(result)),
+    })
+    const data = await res.json()
+    if (!res.ok) return { error: data.error || "封面生成失败" }
+    return { url: data.url }
+  } catch {
+    return { error: "封面生成失败，网络错误" }
+  }
 }
 
 /**
@@ -87,15 +118,23 @@ export function ArticleGenerateDialog({
   onOpenChange,
   title,
   content,
+  visionConfigured,
   onApply,
 }: ArticleGenerateDialogProps) {
-  const [mode, setMode] = useState<Mode>("continue")
-  const [insertMode, setInsertMode] = useState<InsertMode>("append")
+  // 每次打开由父组件换 key 重挂载，这里直接按当前正文初始化表单
+  const [mode, setMode] = useState<Mode>(content.trim() ? "continue" : "generate")
+  const [insertMode, setInsertMode] = useState<InsertMode>(
+    content.trim() ? "append" : "replace"
+  )
   const [instruction, setInstruction] = useState("")
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState("")
   const [error, setError] = useState("")
-  const [includeMeta, setIncludeMeta] = useState(false)
+  const [includeMeta, setIncludeMeta] = useState(!content.trim())
+  const [includeCover, setIncludeCover] = useState(false)
+  const [coverGenerating, setCoverGenerating] = useState(false)
+  const [coverUrl, setCoverUrl] = useState("")
+  const [coverError, setCoverError] = useState("")
 
   const parsed = useMemo(() => parseGenerated(result), [result])
   const previewHtml = useMemo(
@@ -106,19 +145,6 @@ export function ArticleGenerateDialog({
     [parsed.content]
   )
 
-  // 打开时快照当前标题/正文，并重置表单
-  useEffect(() => {
-    if (!open) return
-    setInstruction("")
-    setResult("")
-    setError("")
-    setLoading(false)
-    setMode(content.trim() ? "continue" : "generate")
-    setInsertMode(content.trim() ? "append" : "replace")
-    setIncludeMeta(!content.trim())
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
-
   function handleModeChange(next: Mode) {
     setMode(next)
     setInsertMode(next === "generate" ? "replace" : "append")
@@ -126,10 +152,15 @@ export function ArticleGenerateDialog({
   }
 
   async function generate() {
-    if (loading) return
+    if (loading || coverGenerating) return
     setLoading(true)
     setError("")
     setResult("")
+    setCoverUrl("")
+    setCoverError("")
+
+    // 流式片段本地累积，正文结束后据此生成封面（避免 setState 异步导致取到旧值）
+    let rawResult = ""
 
     try {
       const res = await fetch("/api/articles/generate", {
@@ -174,6 +205,7 @@ export function ArticleGenerateDialog({
           try {
             const event = JSON.parse(data)
             if (event.type === "text") {
+              rawResult += event.content
               setResult((prev) => prev + event.content)
             } else if (event.type === "error") {
               streamError = event.error
@@ -186,6 +218,15 @@ export function ArticleGenerateDialog({
       }
 
       if (streamError) return
+
+      // 正文生成完成后，按用户勾选同步生成封面（用本次生成结果，不依赖编辑器当前内容）
+      if (includeCover && !streamError && rawResult.trim()) {
+        setCoverGenerating(true)
+        const coverResult = await requestGeneratedCover(parseGenerated(rawResult))
+        if (coverResult.url) setCoverUrl(coverResult.url)
+        else if (coverResult.error) setCoverError(coverResult.error)
+        setCoverGenerating(false)
+      }
     } catch {
       setError("网络错误，请重试")
     } finally {
@@ -203,6 +244,7 @@ export function ArticleGenerateDialog({
       content: nextContent,
       title: parsed.title,
       excerpt: parsed.excerpt,
+      coverImage: coverUrl || undefined,
     })
     onOpenChange(false)
   }
@@ -285,15 +327,59 @@ export function ArticleGenerateDialog({
             </div>
           </div>
 
-          <label className="flex w-fit cursor-pointer items-center gap-2 text-xs text-[#6B7280]">
-            <input
-              type="checkbox"
-              checked={includeMeta}
-              onChange={(e) => setIncludeMeta(e.target.checked)}
-              className="size-4 accent-[#E5A83D]"
-            />
-            同时生成标题和摘要
-          </label>
+          <div className="flex flex-col gap-2">
+            <label className="flex w-fit cursor-pointer items-center gap-2 text-xs text-[#6B7280]">
+              <input
+                type="checkbox"
+                checked={includeMeta}
+                onChange={(e) => setIncludeMeta(e.target.checked)}
+                className="size-4 accent-[#E5A83D]"
+              />
+              同时生成标题和摘要
+            </label>
+            <label
+              className={`flex w-fit items-center gap-2 text-xs ${
+                visionConfigured === true
+                  ? "cursor-pointer text-[#6B7280]"
+                  : "cursor-not-allowed text-[#9CA3AF]"
+              }`}
+              title={
+                visionConfigured === true
+                  ? "正文生成完成后，用本次生成的标题/摘要/正文自动执行 AI 生成封面"
+                  : "未配置生图模型，请先在「个人管理 → 生图模型配置」中配置"
+              }
+            >
+              <input
+                type="checkbox"
+                checked={includeCover && visionConfigured === true}
+                disabled={visionConfigured !== true || loading}
+                onChange={(e) => setIncludeCover(e.target.checked)}
+                className="size-4 accent-[#E5A83D]"
+              />
+              同时生成封面
+              {visionConfigured !== true && (
+                <span className="text-[11px] text-[#9CA3AF]">（需配置生图模型）</span>
+              )}
+            </label>
+            {(coverGenerating || coverUrl || coverError) && (
+              <div className="flex flex-col gap-1 rounded-lg border border-black/[0.06] bg-[#FCFCFA] px-3 py-2">
+                {coverGenerating && (
+                  <span className="flex items-center gap-1.5 text-xs text-[#6B7280]">
+                    <Loader2 className="size-3 animate-spin" />
+                    封面生成中…（约 30 秒～2 分钟，请勿关闭弹窗）
+                  </span>
+                )}
+                {coverUrl && !coverGenerating && (
+                  <span className="block truncate text-xs text-[#2E7D32]" title={coverUrl}>
+                    封面已生成，插入编辑器时一并回填
+                  </span>
+                )}
+                {coverError && (
+                  <span className="text-xs text-red-500">{coverError}（正文仍可正常插入）</span>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* Generated metadata */}
           {(parsed.title || parsed.excerpt) && (
@@ -390,7 +476,7 @@ export function ArticleGenerateDialog({
             <DialogClose render={<Button variant="outline" />}>取消</DialogClose>
             <Button
               onClick={handleInsert}
-              disabled={loading || !parsed.content.trim()}
+              disabled={loading || coverGenerating || !parsed.content.trim()}
               className="gap-1.5 bg-[#E5A83D] text-[#181A1E] hover:bg-[#D4A035]"
             >
               <Wand2 className="size-4" />

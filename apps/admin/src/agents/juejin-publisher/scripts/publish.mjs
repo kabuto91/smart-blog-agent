@@ -726,37 +726,76 @@ async function main() {
       }
     }
 
-    // 8. 添加标签（至少 1 个；掘金要求发布时至少选一个标签）
-    // 传入的标签若在掘金不存在则跳过；全部不可用时兜底添加默认标签「前端」，避免发布被拦截
-    let addedTagCount = 0
-    const allTags = tags.length ? tags : ["前端"]
+    // 8. 添加标签（至少 1 个；掘金要求发布时至少选一个标签，且单个文章最多 3 个）
+    // 掘金的标签输入框是 byte-select 多选：选中标签后占位符「请搜索添加标签」会消失、
+    // 变成 .byte-select__tag 胶囊，但搜索用的 input.byte-select__input 始终存在。
+    // 因此每一轮都要重新定位容器与搜索框，并用 Ctrl+A 覆盖上一轮残留的搜索词。
+    // 传入的标签若在掘金不存在则跳过；全部不可用时兜底添加默认标签「前端」，避免发布被拦截。
+    const selectedTags = []
+    const MAX_JUEJIN_TAGS = 3
+    const allTags = Array.from(new Set(tags.length ? tags : ["前端"])).slice(0, MAX_JUEJIN_TAGS)
+    if (tags.length > MAX_JUEJIN_TAGS) {
+      console.log(`标签：传入 ${tags.length} 个，掘金最多支持 ${MAX_JUEJIN_TAGS} 个，仅尝试前 ${MAX_JUEJIN_TAGS} 个`)
+    }
     for (const tag of allTags) {
+      // 更新流程可能已带原标签，重复点击 option 反而会取消选中，先跳过
+      const alreadySelected = await page.evaluate(() =>
+        Array.from(document.querySelectorAll(".tag-input.select .byte-select__tag"))
+          .map((el) => (el.textContent || "").trim())
+      )
+      if (alreadySelected.includes(tag)) {
+        selectedTags.push(tag)
+        console.log(`标签：「${tag}」已选中，跳过`)
+        continue
+      }
+
       const tagSelect = await firstVisible(page, [
+        ".tag-input.select .byte-select",
         '.byte-select__placeholder:has-text("请搜索添加标签")',
         'div[class*="byte-select__placeholder"]:has-text("请搜索添加标签")',
         '[class*="byte-select"]:has-text("请搜索添加标签")',
       ], 10000)
-      if (!tagSelect) break
+      if (!tagSelect) {
+        console.log("标签：未能定位标签输入框，停止添加剩余标签")
+        break
+      }
       await tagSelect.click()
+      const searchInput = await firstVisible(page, [
+        ".tag-input.select input.byte-select__input",
+        "input.byte-select__input",
+      ], 5000)
+      if (!searchInput) {
+        console.log("标签：未能定位搜索输入框，停止添加剩余标签")
+        break
+      }
+      // 注意：不能用 fill("") 清空搜索框——掘金这个 byte-select 会把「输入空字符串」
+      // 当成修改已选标签，导致之前选好的标签被替换。改用聚焦 + Ctrl+A 选中残留文本，
+      // 再直接 insertText 覆盖，全程不会触发「空值」事件。
+      await searchInput.focus()
+      await page.keyboard.press("Control+A")
       await page.keyboard.insertText(tag)
       await delay(1200)
       const option = await firstVisible(page, [
-        `li.byte-select-option:has-text("${tag}")`,
-        `li[class*="byte-select-option"]:has-text("${tag}")`,
+        `li.byte-select-option:text-is("${tag}")`,
+        `li[class*="byte-select-option"]:text-is("${tag}")`,
         `.byte-select-dropdown li:has-text("${tag}")`,
         `[class*="byte-select-option"]:has-text("${tag}")`,
       ], 6000)
       if (option) {
         await option.click()
-        addedTagCount++
+        selectedTags.push(tag)
+        console.log(`标签：已添加「${tag}」（${selectedTags.length}/${allTags.length}）`)
+      } else {
+        console.log(`标签：掘金标签列表中不存在「${tag}」，跳过`)
       }
-      // 找不到则跳过（不按回车，避免误选）；已添加过标签则停止
+      // 找不到则跳过（不按回车，避免误选）；关闭下拉，避免影响下一个标签的搜索
+      await page.keyboard.press("Escape")
       await delay(500)
-      if (addedTagCount > 0) break
     }
-    if (addedTagCount === 0) {
+    if (selectedTags.length === 0) {
       // 极端兜底：尝试直接输入回车创建标签（掘金允许自定义标签）
       const tagSelect = await firstVisible(page, [
+        ".tag-input.select .byte-select",
         '.byte-select__placeholder:has-text("请搜索添加标签")',
         'div[class*="byte-select__placeholder"]:has-text("请搜索添加标签")',
       ], 5000)
@@ -765,7 +804,33 @@ async function main() {
         await page.keyboard.insertText("前端")
         await delay(1000)
         await page.keyboard.press("Enter")
+        selectedTags.push("前端")
       }
+    }
+    console.log(`标签：最终选中 ${selectedTags.length} 个：${selectedTags.join("、") || "无"}`)
+
+    // 关键：掘金是在标签输入框「失焦」后才把 tag_ids 写回草稿（article_draft/update，且有防抖）。
+    // 若选完标签直接点「确定并发布」，发布接口读到的还是旧草稿，只有第一个标签会被保留。
+    // 因此这里主动 blur，并等待草稿保存接口返回后再继续。
+    if (selectedTags.length > 0) {
+      const draftSaved = page.waitForResponse(
+        (res) => {
+          if (!/\/content_api\/v1\/article_draft\/update/.test(res.url())) return false
+          try {
+            return (res.request().postData() || "").includes("tag_ids")
+          } catch {
+            return false
+          }
+        },
+        { timeout: 10000 }
+      ).catch(() => null)
+      await page.evaluate(() => {
+        const el = document.activeElement
+        if (el && typeof el.blur === "function") el.blur()
+      })
+      const saved = await draftSaved
+      console.log(saved ? "标签：已等待掘金草稿保存标签" : "标签：未捕获到草稿保存请求，继续发布")
+      await delay(500)
     }
 
     // 9. 选择专栏（可选，best-effort）：掘金发布弹窗的「收录至专栏」字段为 byte-select 搜索下拉，
@@ -821,6 +886,7 @@ async function main() {
         dryRun: true,
         mode: isUpdate ? "update" : "new",
         category: selectedCategory || (category || "未选择"),
+        tags: selectedTags,
         columns: selectedColumns,
         coverUploaded: coverResult?.uploaded ?? null,
         bodyImagesUploaded: bodyImagesResult.uploaded,
@@ -882,6 +948,7 @@ async function main() {
         postId,
         status: auditing ? "auditing" : "published",
         category: selectedCategory || (category || ""),
+        tags: selectedTags,
         columns: selectedColumns,
         coverUploaded: coverResult?.uploaded ?? null,
         bodyImagesUploaded: bodyImagesResult.uploaded,
@@ -911,6 +978,7 @@ async function main() {
         url: postUrl || finalUrl,
         postId: pid,
         status: "published",
+        tags: selectedTags,
         columns: selectedColumns,
         coverUploaded: coverResult?.uploaded ?? null,
         bodyImagesUploaded: bodyImagesResult.uploaded,

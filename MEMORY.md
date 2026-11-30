@@ -63,6 +63,7 @@
 - Client components (marked with "use client") in the admin app must not import runtime functions that transitively depend on Node.js built-in modules (e.g., dns via Prisma/PostgreSQL client), as this will cause Turbopack compilation failure and break all admin routes
 - jsdom version must be locked to 26.1.0 with cssstyle override to 4.6.0 to avoid ESM/CJS require conflicts that cause Vercel server bundle loading failures
 - article-editor-dialog.tsx 采用「标题常驻置顶（text-2xl 无边框输入）+ 文章设置顶部折叠摘要条（展开后浮层收纳 slug/分类/摘要/封面/标签/合集）+ 源码/预览 1:1 分栏（<lg 切换标签）+ 底部操作栏（发布勾选在左、保存为唯一金色主按钮，掘金手动绑定/强制新增/解绑收进 DropdownMenu）」布局；字段长说明用 label title tooltip 承载而非挤在标签里；设置浮层使用 max-h + overflow-y-auto，避免 shrink-0 撑破容器或被 flex 压扁
+- Juejin publishing must blur the tag search input and wait for the article_draft/update response containing tag_ids before clicking publish; otherwise the publish API reads a stale draft and only the first tag is saved
 ## Engineering Conventions
 - content-renderer.ts handles dynamic content replacement by querying data-map attributes
 - theme-splitter.ts validates data-content coverage and triggers LLM revision for missing attributes
@@ -110,6 +111,7 @@
 - `POST /api/juejin/columns/push` is the single entry for collection→Juejin column sync: bound column → update, same-title column → bind+update, otherwise create; result columnId is written back to the collection; collections page create/edit/row button all reuse it
 - `fetchOwnColumns` exposes `cover` from `column_version.cover`; Juejin column import fills local `coverImage` only when empty so user-set covers are preserved
 - Shared `DialogContent` uses `grid-cols-[minmax(0,1fr)]` + `[&>*]:min-w-0` to stop long content expanding dialogs; every `truncate` flex child still needs its own `min-w-0`/`block` and a width-bounded ancestor
+- publish.mjs selects all Juejin tags by iterating `input.byte-select__input` with focus + Ctrl+A + insertText, skipping already-selected `.byte-select__tag` capsules and capping at 3; script result JSON and /api/juejin/publish response both include the `tags` actually selected
 ## Lessons Learned
 - koa-connect wrapper caused ctx leaks; native Koa middleware is required instead
 - Incorrect placement of data-map="body" outside its container leads to redundant sample content
@@ -139,3 +141,7 @@
 - Juejin column edit entry is NOT an "编辑" button: on the creator column list it is `a.column-link` → `.byte-dropdown .more` (···) → menu item 「修改介绍」; the modal submit button reads 「确认」 (not 「确定」/「保存」), and its inputs are `input[placeholder="请输入专栏名称"]` / `textarea[placeholder="请输入专栏简介"]` / a file input for 专栏封面
 - `create-column.mjs` standalone env loading must resolve PROJECT_ROOT six levels up from the scripts directory; four levels lands in apps/admin and silently skips .env.local/.env
 - Long URLs (e.g. signed cover URLs) must not be rendered raw inside dialog info cards: use a thumbnail plus a short status label, add `min-w-0`/`overflow-hidden` to the container, and hide broken images via onError so the dialog never overflows
+- After `prisma generate`, a running dev server keeps serving the old compiled Prisma Client even when Turbopack has already rewritten the `.next/dev` chunks with the new client; only a full dev-server process restart fixes "Unknown argument XXX" (e.g. contentHash) — restart and verify with a real POST to the affected route
+- Article generation dialog has an optional "同时生成封面" checkbox: after the text stream finishes it calls /api/articles/generate-cover with the current generation result (title/excerpt/content), then onApply carries coverImage back to the editor; cover failure never blocks text insertion; checkbox is disabled unless visionConfigured===true
+- article-generate-dialog is remounted via parent key on open/close so form state initializes from props without setState-in-effect; this pattern should be reused for dialogs that reset on open
+- Using `input.fill("")` on Juejin's byte-select tag input replaced previously selected tags instead of clearing search text; focus + Ctrl+A + insertText avoids firing an empty-value event; Escape after selecting an option is harmless, but the draft update on blur has debounce and must be awaited before publish

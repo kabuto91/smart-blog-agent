@@ -29,6 +29,7 @@ interface PublishResult {
   url?: string
   postId?: string
   status?: string
+  tags?: string[]
   columns?: string[]
   coverUploaded?: boolean | null
   bodyImagesUploaded?: number
@@ -282,6 +283,7 @@ export async function POST(request: Request) {
           postId: result.postId ?? juejinArticleId,
           status: result.status,
           juejinArticleId,
+          tags: result.tags ?? [],
           columns: result.columns?.length ? result.columns : syncedColumns,
           coverUploaded: result.coverUploaded ?? null,
           bodyImagesUploaded: result.bodyImagesUploaded ?? 0,
