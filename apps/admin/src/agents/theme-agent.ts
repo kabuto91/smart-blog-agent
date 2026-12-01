@@ -157,6 +157,22 @@ const IMAGE_RULE = `【图片规则】
 
 ${AVATAR_MARKUP_RULE}`
 
+/**
+ * 启用生图工具时的图片规则：放开「一律纯 CSS」限制，但只允许工具返回的本站内地址。
+ * 仅在 generate_image 工具已绑定到页面节点时才注入，否则模型会调用不存在的工具。
+ */
+const IMAGE_GEN_RULE = `【AI 配图规则】（本次已启用生图工具 generate_image）
+- 需要真实图片时（首页 hero 横幅、关于页插画、空状态图、装饰纹理）可以调用 generate_image 工具；不要编造外链图片地址，也不要引用工具未返回的 URL。
+- 每页最多 2 张、整次主题最多 6 张；能用 CSS 表达的几何纹理优先用 CSS，别为装饰堆图片。
+- 工具返回的 url 必须原样写入 <img src="..."> 或 CSS background-image: url("...")，禁止改写或加查询参数；不要给 <img data-map="cover"> 插槽手动赋 src，它仍由渲染期填入真实封面。
+- 按返回的 brightness 调整可读性：brightness < 0.5 时给图片容器叠暗色遮罩（::after 或 linear-gradient），保证叠加文字的对比度。
+- 作者头像仍用下面的占位标记，不要为头像调用生图工具。
+
+${AVATAR_MARKUP_RULE}`
+
+/** 详情页在启用生图时的补充约束：正文区仍不放图。 */
+const DETAIL_IMAGE_GEN_NOTE = `【详情页补充】正文区不放配图（文章配图随 data-map="body" 自动渲染）；只有侧栏/about 区块需要插画时才调用生图工具。`
+
 /** 动态文章列表的数据绑定规则（首页/列表页共用）。 */
 const DYNAMIC_ARTICLES_RULE = `- 文章列表区域用 <section data-content="article-list" data-content-type="dynamic-articles"> 包裹；
 - 动态区的首个子元素是单个列表项模板（<li> 或 <article>），模板内用 data-map 标记 title、excerpt、date、category、link、cover 等字段（cover 必须是 <img data-map="cover"> 数据插槽）；
@@ -334,11 +350,13 @@ ${DYNAMIC_TAG_RULE}
 /** 页面阶段 agent 的系统提示词：基于视觉契约产出某一页正文。 */
 export function buildPageSystemPrompt(
   pageType: ThemePageType,
-  context: string
+  context: string,
+  enableImageGen = false
 ): string {
   const spec = PAGE_SPEC[pageType]
-  const imageSection =
-    pageType === "detail"
+  const imageSection = enableImageGen
+    ? `${IMAGE_GEN_RULE}${pageType === "detail" ? `\n${DETAIL_IMAGE_GEN_NOTE}` : ""}`
+    : pageType === "detail"
       ? `【图片规则】
 本页（文章详情页）正文不含封面或配图，文章配图会随正文内容自动渲染（data-map="body"），不要使用任何图片素材。底部如需放置作者头像占位：${AVATAR_PLACEHOLDER}（渲染期只保证正文区最多 1 个头像；导航头像由布局提供，互不影响；该元素不要标记 data-page-type）。
 

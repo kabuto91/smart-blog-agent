@@ -101,4 +101,22 @@ describe("buildArticleMessages", () => {
     const text = (human as HumanMessage).content as string
     expect(text).not.toContain("作者画像")
   })
+
+  it("启用生图时系统提示词追加插图规则", () => {
+    const messages = buildArticleMessages({
+      title: "T",
+      mode: "generate",
+      enableImageGen: true,
+    })
+    const system = messages[0] as SystemMessage
+    expect(system.content).toContain("AI 配图规则")
+    expect(system.content).toContain("最多 2 张")
+    expect(system.content).toContain("/api/uploads/")
+  })
+
+  it("未启用生图时系统提示词不含插图规则", () => {
+    const messages = buildArticleMessages({ title: "T", mode: "generate" })
+    const system = messages[0] as SystemMessage
+    expect(system.content).not.toContain("AI 配图规则")
+  })
 })

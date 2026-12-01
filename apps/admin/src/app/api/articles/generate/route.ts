@@ -3,7 +3,10 @@ import {
   buildArticleMessages,
   type ArticleGenMode,
 } from "@/agents/article-agent"
+import { runWithTools } from "@/agents/tool-loop"
+import { createGenerateImageTool } from "@/agents/tools/image-gen"
 import { createLLM } from "@/lib/llm/client"
+import { isImageGenConfigured } from "@/lib/llm/image-client"
 import { createSSEStream, SSE_HEADERS } from "@/lib/stream/sse"
 import { getUserProfile } from "@smart-blog/core/lib/site-config"
 
@@ -16,6 +19,8 @@ interface GenerateArticleRequest {
   instruction?: string
   mode?: ArticleGenMode
   includeMeta?: boolean
+  /** 用户勾选：允许模型自主生成正文插图（服务端仍做严格门控）。 */
+  enableImageGen?: boolean
 }
 
 export async function POST(request: Request) {
@@ -39,6 +44,10 @@ export async function POST(request: Request) {
   const { profile, enabled } = await getUserProfile()
 
   const stream = createSSEStream(async ({ send, close }) => {
+    // 双重门控：用户勾选 + image_config 生效项；未配置时走原来的单次流式路径。
+    const enableImageGen = Boolean(
+      body.enableImageGen && (await isImageGenConfigured())
+    )
     const llm = await createLLM(true)
     const messages = buildArticleMessages({
       title,
@@ -48,18 +57,34 @@ export async function POST(request: Request) {
       mode,
       includeMeta: body.includeMeta,
       authorProfile: enabled ? profile : "",
+      enableImageGen,
     })
 
-    for await (const chunk of await llm.stream(messages)) {
-      const aiChunk = chunk as AIMessageChunk
-      const content = aiChunk.content
+    if (enableImageGen) {
+      // 必须把 LangChain 原生的 StructuredTool 实例直接传给 bindTools；
+      // 若包装成普通对象会丢失序列化所需字段，上游返回 400 tools.0.type required。
+      const tool = createGenerateImageTool({
+        maxImages: 3,
+        onCall: (name, args) => send({ type: "tool_call", name, args }),
+        onImage: (url) => send({ type: "image", url }),
+      })
 
-      if (typeof content === "string" && content) {
-        send({ type: "text", content })
-      } else if (Array.isArray(content)) {
-        for (const block of content as { type?: string; text?: string }[]) {
-          if (block.type === "text" && block.text) {
-            send({ type: "text", content: block.text })
+      await runWithTools(llm, messages, [tool], {
+        maxRounds: 2,
+        onText: (content) => send({ type: "text", content }),
+      })
+    } else {
+      for await (const chunk of await llm.stream(messages)) {
+        const aiChunk = chunk as AIMessageChunk
+        const content = aiChunk.content
+
+        if (typeof content === "string" && content) {
+          send({ type: "text", content })
+        } else if (Array.isArray(content)) {
+          for (const block of content as { type?: string; text?: string }[]) {
+            if (block.type === "text" && block.text) {
+              send({ type: "text", content: block.text })
+            }
           }
         }
       }

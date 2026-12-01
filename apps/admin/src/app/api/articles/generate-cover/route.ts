@@ -1,6 +1,6 @@
 import { saveUpload } from "@smart-blog/core/lib/uploads"
 import { buildCoverPrompt, generateCoverImage } from "@/lib/llm/cover-gen"
-import { isVisionConfigured } from "@/lib/llm/vision-client"
+import { isImageGenConfigured } from "@/lib/llm/image-client"
 
 export const runtime = "nodejs"
 
@@ -29,7 +29,7 @@ export async function POST(request: Request) {
   if (!title && !content) {
     return Response.json({ error: "文章内容为空，无法生成封面" }, { status: 400 })
   }
-  if (!(await isVisionConfigured())) {
+  if (!(await isImageGenConfigured())) {
     return Response.json(
       { error: "未配置生图模型，请先在「个人管理 → 生图模型配置」中配置" },
       { status: 400 }

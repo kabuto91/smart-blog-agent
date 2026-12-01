@@ -38,6 +38,18 @@ describe("parseGenerated", () => {
     expect(result.title).toBeUndefined()
     expect(result.excerpt).toBe("有摘要")
   })
+
+  it("把模型写漏前缀的裸 UUID 图片补全为站内地址", () => {
+    const id = "bbde5b12-a1c2-4a23-a190-7d5e8f032849"
+    const result = parseGenerated(`![书桌前的笔记本](${id})`)
+    expect(result.content).toBe(`![书桌前的笔记本](/api/uploads/${id})`)
+  })
+
+  it("已经是完整地址的图片不变", () => {
+    const id = "bbde5b12-a1c2-4a23-a190-7d5e8f032849"
+    const src = `![书桌前的笔记本](/api/uploads/${id})`
+    expect(parseGenerated(src).content).toBe(src)
+  })
 })
 
 describe("buildCoverRequest", () => {

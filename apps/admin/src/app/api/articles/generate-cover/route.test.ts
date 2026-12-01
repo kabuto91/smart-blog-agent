@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 
-vi.mock("@/lib/llm/vision-client", () => ({ isVisionConfigured: vi.fn(async () => true) }))
+vi.mock("@/lib/llm/image-client", () => ({ isImageGenConfigured: vi.fn(async () => true) }))
 vi.mock("@/lib/llm/cover-gen", () => ({
   buildCoverPrompt: vi.fn(async () => "横版博客封面，蓝色调，无文字"),
   generateCoverImage: vi.fn(async () => ({ base64: "aGVsbG8=", mimeType: "image/png" })),
@@ -9,7 +9,7 @@ vi.mock("@smart-blog/core/lib/uploads", () => ({
   saveUpload: vi.fn(async () => ({ id: "up-1" })),
 }))
 
-import { isVisionConfigured } from "@/lib/llm/vision-client"
+import { isImageGenConfigured } from "@/lib/llm/image-client"
 import { buildCoverPrompt, generateCoverImage } from "@/lib/llm/cover-gen"
 import { saveUpload } from "@smart-blog/core/lib/uploads"
 import { POST } from "./route"
@@ -23,7 +23,7 @@ function request(body: unknown) {
 }
 
 beforeEach(() => {
-  vi.mocked(isVisionConfigured).mockResolvedValue(true)
+  vi.mocked(isImageGenConfigured).mockResolvedValue(true)
   vi.mocked(buildCoverPrompt).mockResolvedValue("横版博客封面，蓝色调，无文字")
   vi.mocked(generateCoverImage).mockResolvedValue({
     base64: "aGVsbG8=",
@@ -34,7 +34,7 @@ beforeEach(() => {
 
 describe("POST /api/articles/generate-cover", () => {
   it("未配置生图模型时返回 400", async () => {
-    vi.mocked(isVisionConfigured).mockResolvedValue(false)
+    vi.mocked(isImageGenConfigured).mockResolvedValue(false)
     const res = await POST(request({ title: "标题", content: "正文" }))
     expect(res.status).toBe(400)
     const data = await res.json()

@@ -6,6 +6,7 @@ import Editor from "react-simple-code-editor"
 import Prism from "prismjs"
 import "prismjs/components/prism-markdown"
 import { marked } from "marked"
+import { normalizeArticleImageUrls } from "@smart-blog/core/lib/markdown"
 import {
   Dialog,
   DialogPortal,
@@ -210,7 +211,7 @@ export function ArticleEditorDialog({
   const [generateOpen, setGenerateOpen] = useState(false)
 
   // 生图模型配置已生效时才展示「AI 生成封面」按钮
-  const visionConfigured = useAppStore((s) => s.visionConfigured)
+  const imageGenConfigured = useAppStore((s) => s.imageGenConfigured)
   const loadCapabilities = useAppStore((s) => s.loadCapabilities)
   useEffect(() => {
     void loadCapabilities()
@@ -250,7 +251,12 @@ export function ArticleEditorDialog({
   }, [tagOpen])
 
   const previewHtml = useMemo(
-    () => (inline || open ? (marked.parse(content, { async: false }) as string) : ""),
+    () =>
+      inline || open
+        ? (marked.parse(normalizeArticleImageUrls(content), {
+            async: false,
+          }) as string)
+        : "",
     [content, open, inline]
   )
 
@@ -785,7 +791,7 @@ export function ArticleEditorDialog({
                         )}
                         上传封面
                       </Button>
-                      {visionConfigured === true && (
+                      {imageGenConfigured === true && (
                         <Button
                           type="button"
                           variant="outline"
@@ -1374,7 +1380,7 @@ export function ArticleEditorDialog({
       onOpenChange={setGenerateOpen}
       title={title}
       content={content}
-      visionConfigured={visionConfigured}
+      imageGenConfigured={imageGenConfigured}
       onApply={({ content: nextContent, title: nextTitle, excerpt: nextExcerpt, coverImage }) => {
         setContent(nextContent)
         if (nextTitle) {

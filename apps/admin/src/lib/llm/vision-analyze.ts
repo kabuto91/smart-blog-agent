@@ -1,5 +1,11 @@
 import { HumanMessage, SystemMessage } from "@langchain/core/messages"
-import { createVisionLLM } from "./vision-client"
+import { createLLM } from "./client"
+
+/**
+ * 参考图分析使用「大模型配置」（llm_config）当前生效的文本模型。
+ * 千问 Plus/Max/Flash 等主流模型原生支持 image_url 输入并以文字回答，
+ * 无需另配视觉模型；文生图模型（qwen-image 等）输出的是图像，不适用于此场景。
+ */
 
 const ANALYZE_SYSTEM_PROMPT = `你是一个专业的视觉设计分析专家。请分析这张图片，提取以下设计特征，用中文输出：
 
@@ -16,7 +22,7 @@ export async function analyzeImage(
   imageBase64: string,
   mimeType: string
 ): Promise<string> {
-  const llm = await createVisionLLM()
+  const llm = await createLLM()
 
   const dataUrl = `data:${mimeType};base64,${imageBase64}`
 

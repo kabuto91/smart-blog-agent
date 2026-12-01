@@ -193,3 +193,18 @@ model VisionConfig {
 
   @@map("vision_config")
 }
+
+/// 生图模型配置：与 VisionConfig（参考图视觉分析）彻底分离，
+/// 只有本表存在生效项且密钥非空时，AI 配图功能才可选。
+model ImageConfig {
+  id        Int      @id @default(autoincrement())
+  name      String   @default("")
+  provider  String   @default("custom")
+  baseUrl   String   @default("") @map("base_url")
+  model     String   @default("")
+  apiKey    String   @default("") @map("api_key")
+  isActive  Boolean  @default(false) @map("is_active")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("image_config")
+}

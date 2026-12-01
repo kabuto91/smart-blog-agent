@@ -69,8 +69,14 @@ function formFromConfig(config: ModelConfigView): FormState {
 
 type TestResult = { success: boolean; message: string } | null
 
+const API_BASE: Record<ModelConfigKind, string> = {
+  llm: "/api/llm-config",
+  vision: "/api/vision-config",
+  image: "/api/image-config",
+}
+
 export function ModelConfigPanel({ kind, title, description, testSuccessMessage }: Props) {
-  const apiBase = kind === "llm" ? "/api/llm-config" : "/api/vision-config"
+  const apiBase = API_BASE[kind]
   const providers = getProviders(kind)
   const Icon = kind === "llm" ? Bot : ImageIcon
 
@@ -288,7 +294,9 @@ export function ModelConfigPanel({ kind, title, description, testSuccessMessage 
             还没有配置。点击「新增配置」添加第一个模型供应商。
           </p>
           <p className="mt-1 text-xs text-[#9CA3AF]">
-            未配置时将使用环境变量中的默认值。
+            {kind === "image"
+              ? "未配置生图模型时，AI 配图功能不可用；此类别不使用环境变量兜底。"
+              : "未配置时将使用环境变量中的默认值。"}
           </p>
         </div>
       ) : (

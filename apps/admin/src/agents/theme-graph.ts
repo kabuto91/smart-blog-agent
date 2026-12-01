@@ -11,6 +11,10 @@ import {
 import { SystemMessage, HumanMessage } from "@langchain/core/messages"
 import type { BaseMessage } from "@langchain/core/messages"
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
+import type { StructuredToolInterface } from "@langchain/core/tools"
+import { runWithTools } from "@/agents/tool-loop"
+import { createGenerateImageTool } from "@/agents/tools/image-gen"
+import { guardGeneratedImages } from "@/lib/theme/image-guard"
 import { createLLM } from "@/lib/llm/client"
 import { extractContentConfig } from "@smart-blog/core/lib/theme/content-extractor"
 import { ensureAvatarOverflow } from "@smart-blog/core/lib/theme/content-renderer"
@@ -113,6 +117,11 @@ export interface ThemeGraphOptions {
    * 默认 MemorySaver（仅进程内，测试用）。
    */
   checkpointer?: BaseCheckpointSaver
+  /**
+   * 是否允许页面节点调用 generate_image。
+   * 调用方必须先做 isImageGenConfigured 严格门控；false 时提示词与调用路径完全不变。
+   */
+  enableImageGen?: boolean
 }
 
 export interface ThemeGraphInput {
@@ -262,6 +271,10 @@ interface NodeContext {
   stageDurations: Record<string, number>
   /** 在 commit 结束时上报运行指标。 */
   emitMetrics: (metrics: ThemeMetrics) => void
+  /** 本次运行是否启用生图工具。 */
+  enableImageGen: boolean
+  /** 共享预算的生图工具实例（每次运行独立创建）。 */
+  imageTools: StructuredToolInterface[]
 }
 
 /** planner：从用户需求提炼简短设计简报，统一指导骨架与各页，保证视觉一致。 */
@@ -452,17 +465,34 @@ function makePageNode(pageType: ThemePageType, ctx: NodeContext) {
       userContent += `\n\n【上一轮校验反馈，必须修复】\n${feedback}`
     }
 
-    const response = await ctx.llm.invoke(
-      [
-        new SystemMessage(buildPageSystemPrompt(pageType, context)),
-        new HumanMessage(userContent),
-      ],
-      { signal: ctx.signal }
-    )
+    const pageMessages = [
+      new SystemMessage(buildPageSystemPrompt(pageType, context, ctx.enableImageGen)),
+      new HumanMessage(userContent),
+    ]
 
-    const rawText = messageText(response)
+    let rawText: string
+    if (ctx.enableImageGen && ctx.imageTools.length > 0) {
+      // 工具循环：模型可自行调用 generate_image，工具返回站内 URL 后继续写 HTML。
+      const result = await runWithTools(ctx.llm, pageMessages, ctx.imageTools, {
+        maxRounds: 2,
+        signal: ctx.signal,
+        onToolCall: (name, args) => ctx.emitter?.tool(pageType, name, args),
+      })
+      rawText = result.text
+    } else {
+      const response = await ctx.llm.invoke(pageMessages, { signal: ctx.signal })
+      rawText = messageText(response)
+    }
+
     let html = extractHtmlFromContent(rawText)
     if (!html) html = rawText
+    if (ctx.enableImageGen) {
+      const guard = guardGeneratedImages(html, 2)
+      html = guard.html
+      for (const issue of guard.issues) {
+        ctx.emitter?.warn(`「${pageTypeLabel(pageType)}」${issue}`)
+      }
+    }
     html = ensureAvatarOverflow(html)
     const result = extractContentConfig(html, state.siteConfig)
     // 净化报告用于回传类名桥接的实际命中情况（观察期：统计后再决定是否彻底移除桥接）
@@ -1105,6 +1135,7 @@ export async function createThemeGraph(
       }
     : undefined
 
+  const enableImageGen = options.enableImageGen === true
   const ctx: NodeContext = {
     llm,
     emitter,
@@ -1115,6 +1146,9 @@ export async function createThemeGraph(
     runStartedAt,
     stageDurations,
     emitMetrics: (metrics) => emitter?.metrics?.(metrics),
+    enableImageGen,
+    // 整次运行共享 6 张额度：页面并行时预算计数器仍在同一个闭包内。
+    imageTools: enableImageGen ? [createGenerateImageTool({ maxImages: 6 })] : [],
   }
 
   const routeFromStart = (state: GraphState): string => {

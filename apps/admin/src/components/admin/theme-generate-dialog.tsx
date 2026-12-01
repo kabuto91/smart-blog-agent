@@ -62,6 +62,8 @@ interface PendingRun {
   runId: string
   conversationId: string
   fastMode: boolean
+  /** 续生时保持与首次运行一致的配图能力开关。 */
+  enableImageGen: boolean
   /** 本次 run 开始时间，用于判断会话快照是否已由本次 run 落库。 */
   startedAt?: number
 }
@@ -201,6 +203,8 @@ export function ThemeGenerateDialog({
   const [activePageType, setActivePageType] = useState("home")
   const [targetPage, setTargetPage] = useState<"skeleton" | "home" | "list" | "detail">("skeleton")
   const [fastMode, setFastMode] = useState(false)
+  /** 允许页面节点自主调用生图工具（未配置生图模型时强制关闭）。 */
+  const [enableImageGen, setEnableImageGen] = useState(false)
   const [selectedImage, setSelectedImage] = useState<{ id: string; url: string } | null>(null)
   const [uploadingImage, setUploadingImage] = useState(false)
   /** 有可恢复的断点（runId 已持久化且上次运行失败）。 */
@@ -211,7 +215,7 @@ export function ThemeGenerateDialog({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const visionConfigured = useAppStore((s) => s.visionConfigured)
+  const imageGenConfigured = useAppStore((s) => s.imageGenConfigured)
   const loadCapabilities = useAppStore((s) => s.loadCapabilities)
 
   useEffect(() => {
@@ -361,6 +365,7 @@ export function ThemeGenerateDialog({
               runId: event.runId,
               conversationId: event.conversationId,
               fastMode: Boolean(body.fastMode),
+              enableImageGen: Boolean(body.enableImageGen),
               startedAt: Date.now(),
             })
             saveConversationId(event.conversationId)
@@ -400,10 +405,16 @@ export function ThemeGenerateDialog({
               pagesDone: PAGE_TABS.map((t) => t.type),
             })
           } else if (event.type === "tool_call") {
-            const query = (event.args && typeof event.args === "object" && "query" in event.args
-              ? (event.args as { query?: string }).query
-              : undefined)
-            setToolStatus(query ? `正在搜索图片：${query}` : "正在搜索图片...")
+            const args = event.args && typeof event.args === "object" ? event.args : {}
+            if (event.name === "generate_image") {
+              const prompt = "prompt" in args && typeof args.prompt === "string" ? args.prompt : ""
+              setToolStatus(
+                prompt ? `正在生成配图：${prompt.slice(0, 36)}${prompt.length > 36 ? "…" : ""}` : "正在生成配图..."
+              )
+            } else {
+              const query = "query" in args && typeof args.query === "string" ? args.query : ""
+              setToolStatus(query ? `正在搜索图片：${query}` : "正在搜索图片...")
+            }
           } else if (event.type === "stage") {
             const stage = event.stage as string
             if (event.status === "done") {
@@ -483,6 +494,7 @@ export function ThemeGenerateDialog({
       targetPage,
       imageId: selectedImage?.id,
       fastMode,
+      enableImageGen: enableImageGen && imageGenConfigured === true,
     })
   }
 
@@ -500,6 +512,7 @@ export function ThemeGenerateDialog({
       runId: pending.runId,
       resume: true,
       fastMode: pending.fastMode,
+      enableImageGen: pending.enableImageGen,
     })
   }
 
@@ -964,6 +977,29 @@ export function ThemeGenerateDialog({
                 </button>
               </div>
 
+              <label
+                className={`mb-2 flex w-fit items-center gap-2 text-xs ${
+                  imageGenConfigured === true
+                    ? "cursor-pointer text-[#6B7280]"
+                    : "cursor-not-allowed text-[#9CA3AF]"
+                }`}
+                title={
+                  imageGenConfigured === true
+                    ? "模型可在生成页面时自主调用生图工具，添加 hero/插画等配图（整次主题最多 6 张）"
+                    : "未配置生图模型，请先在「个人管理 → 生图模型配置」中配置"
+                }
+              >
+                <input
+                  type="checkbox"
+                  checked={enableImageGen && imageGenConfigured === true}
+                  disabled={imageGenConfigured !== true || loading}
+                  onChange={(e) => setEnableImageGen(e.target.checked)}
+                  className="size-3.5 accent-[#E5A83D]"
+                />
+                允许 AI 生成配图
+                {imageGenConfigured !== true && <span>（需配置生图模型）</span>}
+              </label>
+
               <div className="flex gap-2">
                 <div className="flex-1">
                   {selectedImage && (
@@ -982,16 +1018,9 @@ export function ThemeGenerateDialog({
                         </button>
                       </div>
                       <span className="text-xs text-[#6B7280]">
-                        {visionConfigured === false
-                          ? "图片已选择，但未配置生图模型，将不进行视觉分析"
-                          : "图片已选择，发送时将分析"}
+                        图片已选择，发送时将用当前大模型分析
                       </span>
                     </div>
-                  )}
-                  {visionConfigured === false && !selectedImage && (
-                    <p className="mb-2 text-xs text-[#6B7280]">
-                      未配置生图模型，上传的参考图片将被忽略
-                    </p>
                   )}
                   <Textarea
                     ref={textareaRef}

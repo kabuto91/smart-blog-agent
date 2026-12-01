@@ -3,6 +3,7 @@ import {
   minifyCss,
   truncateCssRules,
   buildPagePromptContext,
+  buildPageSystemPrompt,
 } from "./theme-agent"
 
 const INDENTED_CSS = `
@@ -140,5 +141,27 @@ describe("buildPagePromptContext", () => {
       const closes = (injected.match(/}/g) ?? []).length
       expect(opens).toBe(closes)
     }
+  })
+})
+
+describe("buildPageSystemPrompt 图片规则条件化", () => {
+  it("未启用生图时保持纯 CSS 禁令", () => {
+    const prompt = buildPageSystemPrompt("home", "骨架上下文")
+    expect(prompt).toContain("禁止使用任何图片素材")
+    expect(prompt).not.toContain("AI 配图规则")
+  })
+
+  it("启用生图时注入配图规则与额度约束", () => {
+    const prompt = buildPageSystemPrompt("home", "骨架上下文", true)
+    expect(prompt).toContain("AI 配图规则")
+    expect(prompt).toContain("最多 2 张")
+    expect(prompt).toContain("工具返回的 url")
+    expect(prompt).not.toContain("禁止使用任何图片素材")
+  })
+
+  it("详情页启用生图时仍禁止正文配图", () => {
+    const prompt = buildPageSystemPrompt("detail", "骨架上下文", true)
+    expect(prompt).toContain("AI 配图规则")
+    expect(prompt).toContain("正文区不放配图")
   })
 })

@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react"
 import { marked } from "marked"
+import { normalizeArticleImageUrls } from "@smart-blog/core/lib/markdown"
 import {
   Dialog,
   DialogContent,
@@ -18,7 +19,7 @@ interface ArticleGenerateDialogProps {
   title: string
   content: string
   /** 生图模型是否已配置；未配置时禁用「同时生成封面」 */
-  visionConfigured?: boolean | null
+  imageGenConfigured?: boolean | null
   onApply: (result: GeneratedArticleResult) => void
 }
 
@@ -65,14 +66,18 @@ export async function requestGeneratedCover(
  * 则提取标题/摘要并把剩余部分作为正文；否则整段都是正文。
  */
 export function parseGenerated(raw: string): GeneratedArticleResult {
-  const trimmed = raw.trimStart()
+  // 模型偶尔只把 uuid 写进图片地址，这里统一补全为 /api/uploads/{uuid}，
+  // 保证预览与插入编辑器后的正文都能正确加载图片。
+  const normalized = normalizeArticleImageUrls(raw)
+  if (!normalized) return { content: "" }
+  const trimmed = normalized.trimStart()
   if (!trimmed.startsWith("---\n")) {
-    return { content: raw }
+    return { content: normalized }
   }
   const endMatch = trimmed.match(/^---\n([\s\S]*?)\n---(?:\n|$)/)
   if (!endMatch) {
     // frontmatter 尚未输出完毕（流式中），先原样展示
-    return { content: raw }
+    return { content: normalized }
   }
   const metaText = endMatch[1]
   const content = trimmed.slice(endMatch[0].length).trimStart()
@@ -118,7 +123,7 @@ export function ArticleGenerateDialog({
   onOpenChange,
   title,
   content,
-  visionConfigured,
+  imageGenConfigured,
   onApply,
 }: ArticleGenerateDialogProps) {
   // 每次打开由父组件换 key 重挂载，这里直接按当前正文初始化表单
@@ -132,6 +137,8 @@ export function ArticleGenerateDialog({
   const [error, setError] = useState("")
   const [includeMeta, setIncludeMeta] = useState(!content.trim())
   const [includeCover, setIncludeCover] = useState(false)
+  const [enableImages, setEnableImages] = useState(false)
+  const [imageStatus, setImageStatus] = useState("")
   const [coverGenerating, setCoverGenerating] = useState(false)
   const [coverUrl, setCoverUrl] = useState("")
   const [coverError, setCoverError] = useState("")
@@ -158,6 +165,7 @@ export function ArticleGenerateDialog({
     setResult("")
     setCoverUrl("")
     setCoverError("")
+    setImageStatus("")
 
     // 流式片段本地累积，正文结束后据此生成封面（避免 setState 异步导致取到旧值）
     let rawResult = ""
@@ -172,6 +180,7 @@ export function ArticleGenerateDialog({
           instruction,
           mode,
           includeMeta,
+          enableImageGen: enableImages && imageGenConfigured === true,
         }),
       })
 
@@ -207,6 +216,14 @@ export function ArticleGenerateDialog({
             if (event.type === "text") {
               rawResult += event.content
               setResult((prev) => prev + event.content)
+            } else if (event.type === "tool_call" && event.name === "generate_image") {
+              const args = event.args && typeof event.args === "object" ? event.args : {}
+              const prompt = "prompt" in args && typeof args.prompt === "string" ? args.prompt : ""
+              setImageStatus(
+                prompt ? `正在生成插图：${prompt.slice(0, 30)}${prompt.length > 30 ? "…" : ""}` : "正在生成插图…"
+              )
+            } else if (event.type === "image") {
+              setImageStatus("插图已生成，正在继续写正文…")
             } else if (event.type === "error") {
               streamError = event.error
               setError(event.error)
@@ -339,28 +356,58 @@ export function ArticleGenerateDialog({
             </label>
             <label
               className={`flex w-fit items-center gap-2 text-xs ${
-                visionConfigured === true
+                imageGenConfigured === true
                   ? "cursor-pointer text-[#6B7280]"
                   : "cursor-not-allowed text-[#9CA3AF]"
               }`}
               title={
-                visionConfigured === true
+                imageGenConfigured === true
                   ? "正文生成完成后，用本次生成的标题/摘要/正文自动执行 AI 生成封面"
                   : "未配置生图模型，请先在「个人管理 → 生图模型配置」中配置"
               }
             >
               <input
                 type="checkbox"
-                checked={includeCover && visionConfigured === true}
-                disabled={visionConfigured !== true || loading}
+                checked={includeCover && imageGenConfigured === true}
+                disabled={imageGenConfigured !== true || loading}
                 onChange={(e) => setIncludeCover(e.target.checked)}
                 className="size-4 accent-[#E5A83D]"
               />
               同时生成封面
-              {visionConfigured !== true && (
+              {imageGenConfigured !== true && (
                 <span className="text-[11px] text-[#9CA3AF]">（需配置生图模型）</span>
               )}
             </label>
+            <label
+              className={`flex w-fit items-center gap-2 text-xs ${
+                imageGenConfigured === true
+                  ? "cursor-pointer text-[#6B7280]"
+                  : "cursor-not-allowed text-[#9CA3AF]"
+              }`}
+              title={
+                imageGenConfigured === true
+                  ? "写作过程中模型可在合适的小节后自主插入最多 2 张正文插图"
+                  : "未配置生图模型，请先在「个人管理 → 生图模型配置」中配置"
+              }
+            >
+              <input
+                type="checkbox"
+                checked={enableImages && imageGenConfigured === true}
+                disabled={imageGenConfigured !== true || loading}
+                onChange={(e) => setEnableImages(e.target.checked)}
+                className="size-4 accent-[#E5A83D]"
+              />
+              允许 AI 生成正文插图
+              {imageGenConfigured !== true && (
+                <span className="text-[11px] text-[#9CA3AF]">（需配置生图模型）</span>
+              )}
+            </label>
+            {imageStatus && loading && (
+              <span className="flex items-center gap-1.5 text-xs text-[#6B7280]">
+                <Loader2 className="size-3 animate-spin" />
+                {imageStatus}
+              </span>
+            )}
             {(coverGenerating || coverUrl || coverError) && (
               <div className="flex flex-col gap-1 rounded-lg border border-black/[0.06] bg-[#FCFCFA] px-3 py-2">
                 {coverGenerating && (

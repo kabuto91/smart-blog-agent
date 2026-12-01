@@ -1,8 +1,8 @@
 /**
  * 模型配置共享服务层。
  *
- * 统一 LLMConfig / VisionConfig 两类配置的 CRUD、激活、缓存与密钥掩码，
- * 供 API 路由与 createLLM / createVisionLLM 复用，避免两套对称逻辑各写一遍。
+ * 统一 LLMConfig / VisionConfig / ImageConfig 三类配置的 CRUD、激活、缓存与密钥掩码，
+ * 供 API 路由与各模型客户端复用，避免多套对称逻辑各写一遍。
  *
  * 安全约定：
  * - 数据库中 apiKey 存密文（见 @smart-blog/core/lib/crypto）。
@@ -86,25 +86,33 @@ function isMasked(value: string): boolean {
 function findActiveRow(kind: ModelConfigKind): Promise<ConfigRow | null> {
   return kind === "llm"
     ? prisma.lLMConfig.findFirst({ where: { isActive: true } })
-    : prisma.visionConfig.findFirst({ where: { isActive: true } })
+    : kind === "vision"
+      ? prisma.visionConfig.findFirst({ where: { isActive: true } })
+      : prisma.imageConfig.findFirst({ where: { isActive: true } })
 }
 
 function findAllRows(kind: ModelConfigKind): Promise<ConfigRow[]> {
   return kind === "llm"
     ? prisma.lLMConfig.findMany({ orderBy: { id: "asc" } })
-    : prisma.visionConfig.findMany({ orderBy: { id: "asc" } })
+    : kind === "vision"
+      ? prisma.visionConfig.findMany({ orderBy: { id: "asc" } })
+      : prisma.imageConfig.findMany({ orderBy: { id: "asc" } })
 }
 
 function findRowById(kind: ModelConfigKind, id: number): Promise<ConfigRow | null> {
   return kind === "llm"
     ? prisma.lLMConfig.findUnique({ where: { id } })
-    : prisma.visionConfig.findUnique({ where: { id } })
+    : kind === "vision"
+      ? prisma.visionConfig.findUnique({ where: { id } })
+      : prisma.imageConfig.findUnique({ where: { id } })
 }
 
 function findFirstRow(kind: ModelConfigKind): Promise<ConfigRow | null> {
   return kind === "llm"
     ? prisma.lLMConfig.findFirst({ orderBy: { id: "asc" } })
-    : prisma.visionConfig.findFirst({ orderBy: { id: "asc" } })
+    : kind === "vision"
+      ? prisma.visionConfig.findFirst({ orderBy: { id: "asc" } })
+      : prisma.imageConfig.findFirst({ orderBy: { id: "asc" } })
 }
 
 function updateRow(
@@ -114,7 +122,9 @@ function updateRow(
 ): Promise<ConfigRow> {
   return kind === "llm"
     ? prisma.lLMConfig.update({ where: { id }, data })
-    : prisma.visionConfig.update({ where: { id }, data })
+    : kind === "vision"
+      ? prisma.visionConfig.update({ where: { id }, data })
+      : prisma.imageConfig.update({ where: { id }, data })
 }
 
 // ---------------------------------------------------------------------------
@@ -131,6 +141,7 @@ export function invalidateCache(kind: ModelConfigKind): void {
 export function invalidateAllCache(): void {
   invalidateCache("llm")
   invalidateCache("vision")
+  invalidateCache("image")
 }
 
 /** 读取当前生效配置的明文；无生效配置返回 null。 */
@@ -212,10 +223,16 @@ export async function createConfig(
       }
       return tx.lLMConfig.create({ data: { ...data, isActive: setActive } })
     }
-    if (setActive) {
-      await tx.visionConfig.updateMany({ where: { isActive: true }, data: { isActive: false } })
+    if (kind === "vision") {
+      if (setActive) {
+        await tx.visionConfig.updateMany({ where: { isActive: true }, data: { isActive: false } })
+      }
+      return tx.visionConfig.create({ data: { ...data, isActive: setActive } })
     }
-    return tx.visionConfig.create({ data: { ...data, isActive: setActive } })
+    if (setActive) {
+      await tx.imageConfig.updateMany({ where: { isActive: true }, data: { isActive: false } })
+    }
+    return tx.imageConfig.create({ data: { ...data, isActive: setActive } })
   })
 
   invalidateCache(kind)
@@ -268,11 +285,17 @@ export async function deleteConfig(
         const first = await tx.lLMConfig.findFirst({ orderBy: { id: "asc" } })
         if (first) await tx.lLMConfig.update({ where: { id: first.id }, data: { isActive: true } })
       }
-    } else {
+    } else if (kind === "vision") {
       await tx.visionConfig.delete({ where: { id } })
       if (target.isActive) {
         const first = await tx.visionConfig.findFirst({ orderBy: { id: "asc" } })
         if (first) await tx.visionConfig.update({ where: { id: first.id }, data: { isActive: true } })
+      }
+    } else {
+      await tx.imageConfig.delete({ where: { id } })
+      if (target.isActive) {
+        const first = await tx.imageConfig.findFirst({ orderBy: { id: "asc" } })
+        if (first) await tx.imageConfig.update({ where: { id: first.id }, data: { isActive: true } })
       }
     }
   })
@@ -291,10 +314,16 @@ export async function activateConfig(
       await tx.lLMConfig.updateMany({ where: { isActive: true }, data: { isActive: false } })
       return tx.lLMConfig.update({ where: { id }, data: { isActive: true } })
     }
-    const target = await tx.visionConfig.findUnique({ where: { id } })
+    if (kind === "vision") {
+      const target = await tx.visionConfig.findUnique({ where: { id } })
+      if (!target) throw new Error(`配置 #${id} 不存在`)
+      await tx.visionConfig.updateMany({ where: { isActive: true }, data: { isActive: false } })
+      return tx.visionConfig.update({ where: { id }, data: { isActive: true } })
+    }
+    const target = await tx.imageConfig.findUnique({ where: { id } })
     if (!target) throw new Error(`配置 #${id} 不存在`)
-    await tx.visionConfig.updateMany({ where: { isActive: true }, data: { isActive: false } })
-    return tx.visionConfig.update({ where: { id }, data: { isActive: true } })
+    await tx.imageConfig.updateMany({ where: { isActive: true }, data: { isActive: false } })
+    return tx.imageConfig.update({ where: { id }, data: { isActive: true } })
   })
   invalidateCache(kind)
   return toConfigView(updated)

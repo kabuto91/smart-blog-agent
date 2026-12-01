@@ -6,7 +6,7 @@ import { getThemeCheckpointer, pruneThemeCheckpoints } from "@/lib/theme/checkpo
 import { getSiteConfig, getUserProfile } from "@smart-blog/core/lib/site-config"
 import { getUpload } from "@smart-blog/core/lib/uploads"
 import { analyzeImage } from "@/lib/llm/vision-analyze"
-import { isVisionConfigured } from "@/lib/llm/vision-client"
+import { isImageGenConfigured } from "@/lib/llm/image-client"
 import {
   createThemeGraph,
   type ThemeGraphInput,
@@ -24,6 +24,8 @@ interface GenerateRequest {
   /** 断点续生：resume=true 时携带首次生成下发的 runId，从检查点继续。 */
   runId?: string
   resume?: boolean
+  /** 用户勾选：允许页面节点自主调用生图工具（服务端仍做严格门控）。 */
+  enableImageGen?: boolean
 }
 
 const PAGE_TYPES = ["home", "list", "detail"] as const
@@ -58,6 +60,7 @@ export async function POST(request: Request) {
     fastMode,
     runId,
     resume,
+    enableImageGen,
   } = body
   const resumeRun = Boolean(resume && runId)
   if (!resumeRun && !message?.trim()) {
@@ -65,9 +68,13 @@ export async function POST(request: Request) {
   }
 
   try {
+    // 双重门控：用户勾选 + image_config 生效项；未配置时工具不绑定、提示词保持纯 CSS 规则。
+    const imageGenEnabled = Boolean(enableImageGen && (await isImageGenConfigured()))
+
     // ── 新生成：图片分析、用户消息落库、读取快照构建 input；resume 全部跳过（原始 input 已在检查点里）──
     let finalMessage = message ?? ""
-    let visionSkipped = false
+    /** 参考图分析失败时的可读原因（非空则通过 SSE 告警，但不阻断生成）。 */
+    let visionSkipReason = ""
     const conversationId = providedId || randomUUID()
     let input: ThemeGraphInput | null = null
 
@@ -75,18 +82,14 @@ export async function POST(request: Request) {
       if (imageId) {
         const upload = await getUpload(imageId)
         if (upload) {
-          if (!(await isVisionConfigured())) {
-            visionSkipped = true
-            finalMessage =
-              "[未配置生图模型，已忽略所选参考图片的视觉分析]\n[用户需求]\n" +
-              message
-          } else {
-            try {
-              const analysis = await analyzeImage(upload.data, upload.mimeType)
-              finalMessage = `[图片分析结果]\n${analysis}\n\n[用户需求]\n${message}`
-            } catch {
-              // 如果生图模型配置有问题，忽略图片分析，仅使用用户消息
-            }
+          // 用 llm_config 当前生效的文本模型看图分析（主流千问模型支持 image_url 输入）。
+          // 模型不支持图片输入或调用失败时只告警，继续按纯文字需求生成。
+          try {
+            const analysis = await analyzeImage(upload.data, upload.mimeType)
+            finalMessage = `[图片分析结果]\n${analysis}\n\n[用户需求]\n${message}`
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error)
+            visionSkipReason = `参考图分析失败，已忽略所选图片：${detail}`
           }
         }
       }
@@ -121,11 +124,8 @@ export async function POST(request: Request) {
     else request.signal.addEventListener("abort", () => runAbort.abort(), { once: true })
 
     const stream = createSSEStream(async ({ send, close }) => {
-      if (visionSkipped) {
-        send({
-          type: "warn",
-          message: "未配置生图模型，已忽略所选参考图片的视觉分析",
-        })
+      if (visionSkipReason) {
+        send({ type: "warn", message: visionSkipReason })
       }
       // 检查点持久化到 Supabase(Postgres)：进程重启/断线后仍可按 thread_id 恢复。
       // DB 不可用不应让整次生成失败 —— 降级为进程内检查点（仅丢失断点续生能力）。
@@ -162,6 +162,7 @@ export async function POST(request: Request) {
         // resume 时前端需回传与首次生成一致的 fastMode（影响图路由结构）。
         judgeEnabled: !fastMode,
         maxAttempts: fastMode ? 2 : 3,
+        enableImageGen: imageGenEnabled,
         // 断线时中止在途 LLM 请求，让图尽快停在当前 superstep
         signal: runAbort.signal,
       })

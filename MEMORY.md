@@ -64,6 +64,10 @@
 - jsdom version must be locked to 26.1.0 with cssstyle override to 4.6.0 to avoid ESM/CJS require conflicts that cause Vercel server bundle loading failures
 - article-editor-dialog.tsx 采用「标题常驻置顶（text-2xl 无边框输入）+ 文章设置顶部折叠摘要条（展开后浮层收纳 slug/分类/摘要/封面/标签/合集）+ 源码/预览 1:1 分栏（<lg 切换标签）+ 底部操作栏（发布勾选在左、保存为唯一金色主按钮，掘金手动绑定/强制新增/解绑收进 DropdownMenu）」布局；字段长说明用 label title tooltip 承载而非挤在标签里；设置浮层使用 max-h + overflow-y-auto，避免 shrink-0 撑破容器或被 flex 压扁
 - Juejin publishing must blur the tag search input and wait for the article_draft/update response containing tag_ids before clicking publish; otherwise the publish API reads a stale draft and only the first tag is saved
+- 生图能力只在 image_config 存在生效项且密钥非空时可选：isImageGenConfigured() 不得用 LLM_API_KEY/QWEN_API_KEY 兜底，未配置时不得绑定生图工具或展示可选入口
+- 文章封面入口（编辑器按钮 + 生成对话框勾选）必须用 imageGenConfigured 门控，不能再读 visionConfigured；服务端 /api/articles/generate-cover 同步用 isImageGenConfigured 二次校验
+- 主题生图提示词必须按 enableImageGen 条件注入：未开启时保持「禁止任何图片素材」原规则与原 invoke 路径；开启时才注入 AI 配图规则并绑定 generate_image（整次运行共享 6 张额度，每页最多 2 张）
+- 文章生成同理：未勾选或未配置生图模型时 /api/articles/generate 必须保持原 llm.stream 单次流式；启用时走 runWithTools（3 张预算），SSE 额外下发 tool_call/image 事件驱动对话框进度
 ## Engineering Conventions
 - content-renderer.ts handles dynamic content replacement by querying data-map attributes
 - theme-splitter.ts validates data-content coverage and triggers LLM revision for missing attributes
@@ -112,6 +116,12 @@
 - `fetchOwnColumns` exposes `cover` from `column_version.cover`; Juejin column import fills local `coverImage` only when empty so user-set covers are preserved
 - Shared `DialogContent` uses `grid-cols-[minmax(0,1fr)]` + `[&>*]:min-w-0` to stop long content expanding dialogs; every `truncate` flex child still needs its own `min-w-0`/`block` and a width-bounded ancestor
 - publish.mjs selects all Juejin tags by iterating `input.byte-select__input` with focus + Ctrl+A + insertText, skipping already-selected `.byte-select__tag` capsules and capping at 3; script result JSON and /api/juejin/publish response both include the `tags` actually selected
+- ModelConfigKind 现为 llm|vision|image：llm=文本（也负责参考图视觉分析）、vision=历史兼容类别（不再参与分析）、image=文生图；model-config.ts 三类别分支，providers.ts 分设 LLM/VISION/IMAGE 预设；新增 /api/image-config 四路由与 lib/llm/image-client.ts 严格门控
+- 通用生图服务 lib/llm/image-gen.ts 承载 provider 适配（OpenAI images / DashScope 同步+异步 / 硅基流动 image_size+batch_size）与 SLOT_SPECS 槽位画幅；硅基流动 Qwen-Image 只接受官方推荐尺寸（1664x928 / 1584x1056 / 1328x1328 等），不要发 OpenAI 的 size/n；Qwen-Image-Edit 强制要求 image 原图（实测 Missing required key: image），不能当纯文生图用；cover-gen.ts 只保留提示词提炼与 cover 槽位薄封装；/api/vision-config/test 改为 chat/completions 握手，/api/image-config/test 才做真实生图握手
+- generate_image 工具按次用 createGenerateImageTool({maxImages,onCall}) 创建，预算计数器在闭包内隔离；失败返回文本让模型回退纯 CSS，绝不抛错；颜色分析抽到 lib/image-colors.ts 与 image-search.ts 共用
+- 共享 agents/tool-loop.ts 的 runWithTools：最多 maxRounds 轮工具后强制再调一次模型输出最终文本；bindTools 是可选方法，不支持时降级为普通流式调用
+- 主题页入库前用 lib/theme/image-guard.ts 机械清理：只允许 /api/uploads/ 站内图、头像空 src 占位与 data-map="cover" 插槽，外链清空 src、超出每页 2 张的图移除；themes/generate 路由用「用户勾选 ∧ isImageGenConfigured」双重门控；续生 PendingRun 必须保存 enableImageGen 保持一致
+- buildArticleSystemPrompt(enableImageGen) 只在开启时追加正文插图规则；文章工具返回值中的 /api/uploads/ 地址由路由包装层提取并下发 image 事件，封面后置生成与正文插图互不冲突
 ## Lessons Learned
 - koa-connect wrapper caused ctx leaks; native Koa middleware is required instead
 - Incorrect placement of data-map="body" outside its container leads to redundant sample content
@@ -145,3 +155,11 @@
 - Article generation dialog has an optional "同时生成封面" checkbox: after the text stream finishes it calls /api/articles/generate-cover with the current generation result (title/excerpt/content), then onApply carries coverImage back to the editor; cover failure never blocks text insertion; checkbox is disabled unless visionConfigured===true
 - article-generate-dialog is remounted via parent key on open/close so form state initializes from props without setState-in-effect; this pattern should be reused for dialogs that reset on open
 - Using `input.fill("")` on Juejin's byte-select tag input replaced previously selected tags instead of clearing search text; focus + Ctrl+A + insertText avoids firing an empty-value event; Escape after selecting an option is harmless, but the draft update on blur has debounce and must be awaited before publish
+- vision_config 曾同时承担文生图与视觉理解，单 model 字段导致两类模型互斥；拆分为 image_config 时迁移只复制 image 行不删除，避免后续步骤切换前现有封面功能中断
+- 参考图分析最终改用 llm_config 当前生效文本模型（vision-analyze.ts 用 createLLM），千问 Plus/Max/Flash 等原生支持 image_url 输入并以文字回答；vision_config 残留的文生图行不再影响分析，个人管理页已移除视觉模型面板，表与路由仅保留兼容
+- 端到端冒烟已用真实模型验证（2026-12-01）：生效文本模型 deepseek-v4.1-flash 通过 dashscope compatible-mode 能读图并输出设计特征文字，也支持 bindTools/tool_calls；生成图片以 UUID 存 /api/uploads/{uuid}（断言不要用 \d+）；生图工具链路完整可用
+- 严禁把 LangChain 原生 StructuredTool 包装成普通对象再 as StructuredToolInterface 传给 bindTools：会丢失序列化字段，上游返回 400 'type' is a required property - 'tools.0'，前端表现为点击生成后一秒就没反应；需要额外回调时给工具工厂加 onCall/onImage 选项，原样传工具实例
+- 模型写 markdown 图片时会把 /api/uploads/ 前缀丢掉只留裸 UUID，导致正文图片破图；core/lib/markdown.ts 的 normalizeArticleImageUrls 做确定性兜底（补全裸 UUID / /uploads/ / api/uploads/），renderMarkdown 与文章生成/编辑器对话框预览都调用；ARTICLE_IMAGE_GEN_RULE 也明确禁止省略前缀
+- cover-gen.test.ts 断言 generateCoverImage 返回值恰好是 {base64, mimeType} 且封面请求体 size=1280x720；重构 provider 层时必须保持这两个契约，新增的 width/height 等字段只能放在通用层元数据里
+- LangChain 1.x 的 @langchain/core/messages 不再导出 concat；合并流式块要用 AIMessageChunk.concat() 实例方法，ToolMessage 构造用单对象字段（含 tool_call_id）形式
+- theme-graph 带检查点的 graph.invoke 测试必须传 { configurable: { thread_id } }，否则 MemorySaver.put 报缺 thread_id；启用工具的路径需要同时提供 invoke（其它节点用）与 bindTools().stream（页面节点用）

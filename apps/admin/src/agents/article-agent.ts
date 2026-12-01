@@ -13,6 +13,8 @@ export interface ArticleGenParams {
   includeMeta?: boolean
   /** 作者画像：帮助保持一致的选题与写作风格（用户本次明确要求优先） */
   authorProfile?: string
+  /** 是否允许模型调用 generate_image 插入正文插图（路由已做严格门控） */
+  enableImageGen?: boolean
 }
 
 export const ARTICLE_SYSTEM_PROMPT = `你是一位热爱写作、经验丰富的博客作者，用中文写文章时就像一个真人博主在跟读者面对面聊天：有观点、有温度、有幽默感，读起来自然流畅，而不是冷冰冰的机器腔。
@@ -32,6 +34,23 @@ export const ARTICLE_SYSTEM_PROMPT = `你是一位热爱写作、经验丰富的
 1. 语言默认中文；如果用户要求使用其它语言或语气，请遵循用户要求。
 2. 不要输出与文章内容无关的解释性文字、前言或结尾寒暄（但自然的、像真人一样的收尾句除外）。
 3. 内容要完整、有干货、有深度，观点要落地，避免空洞的套话和重复。`
+
+/** 启用生图工具时才追加的正文插图规则。 */
+export const ARTICLE_IMAGE_GEN_RULE = `
+
+【AI 配图规则】（本次已启用生图工具 generate_image）
+- 可在最需要视觉说明的 1–2 个二级标题小节后插入正文插图，不要逐段配图，全文最多 2 张。
+- 调用 generate_image 工具并把 slot 设为 article；把工具返回的 url **原样**写成 markdown 图片：![一句话描述画面语义](/api/uploads/xxx)，前后各留一个空行。
+- 图片地址必须是工具返回的完整地址，以 /api/uploads/ 开头、后接完整 uuid，**严禁省略 /api/uploads/ 前缀只写 uuid**，也不要写成 /uploads/xxx 或 api/uploads/xxx。
+- 禁止编造外链图片地址、禁止改写工具返回的 url；插图不要插在代码块或列表中间。
+- 如果生图失败或不需要插图，直接继续写正文，不要反复重试。`
+
+/** 按开关合成系统提示词；未开启时与原有常量完全一致。 */
+export function buildArticleSystemPrompt(enableImageGen = false): string {
+  return enableImageGen
+    ? `${ARTICLE_SYSTEM_PROMPT}${ARTICLE_IMAGE_GEN_RULE}`
+    : ARTICLE_SYSTEM_PROMPT
+}
 
 /**
  * 根据生成模式与输入信息构造 [System, Human] 消息序列。
@@ -77,7 +96,7 @@ export function buildArticleMessages(params: ArticleGenParams): BaseMessage[] {
   }
 
   return [
-    new SystemMessage(ARTICLE_SYSTEM_PROMPT),
+    new SystemMessage(buildArticleSystemPrompt(params.enableImageGen === true)),
     new HumanMessage(parts.join("\n\n")),
   ]
 }

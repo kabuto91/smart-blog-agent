@@ -1,4 +1,5 @@
-import { generateCoverImage, resolveImageGenConfig } from "@/lib/llm/cover-gen"
+import { HumanMessage } from "@langchain/core/messages"
+import { createVisionLLM } from "@/lib/llm/vision-client"
 
 export const runtime = "nodejs"
 
@@ -11,10 +12,10 @@ interface TestRequest {
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined)
 
 /**
- * 测试连接（生图握手）。
- * - 无 body / 空 body：测当前生效配置（保持旧行为）。
- * - 传 { baseUrl, model, apiKey }：用临时参数测试，不落库，用于验证未保存的表单。
- *   走 /images/generations 最小生成验证凭证与生图能力，会真实产生一次生图费用。
+ * 测试视觉模型连接（chat/completions 握手，不产生生图费用）。
+ * - 空 body：测当前生效的 vision_config。
+ * - 传 { baseUrl, model, apiKey }：临时参数，不落库，用于验证未保存的表单。
+ *   该测试验证接口连通与模型可用，不上传真实图片。
  */
 export async function POST(request: Request) {
   try {
@@ -22,19 +23,25 @@ export async function POST(request: Request) {
     try {
       body = (await request.json()) as TestRequest
     } catch {
-      // 允许空 body（旧调用方式）
+      // 允许空 body（测试已保存的生效配置）
     }
 
-    const fallback = await resolveImageGenConfig()
-    await generateCoverImage("一只极简线条风格的对勾测试图标，纯色背景，无文字", {
-      baseUrl: str(body.baseUrl)?.trim() || fallback.baseUrl,
-      model: str(body.model)?.trim() || fallback.model,
-      apiKey: str(body.apiKey)?.trim() || fallback.apiKey,
-    })
+    const override = {
+      baseUrl: str(body.baseUrl)?.trim() || "",
+      model: str(body.model)?.trim() || "",
+      apiKey: str(body.apiKey)?.trim() || "",
+    }
+    const llm = await createVisionLLM(false, override)
+    const response = await llm.invoke([new HumanMessage("请只回复 OK")])
+    const content =
+      typeof response.content === "string"
+        ? response.content
+        : JSON.stringify(response.content)
+    if (!content.trim()) throw new Error("视觉模型返回为空")
 
     return Response.json({
       success: true,
-      message: "生图模型连接正常（已成功生成测试图）",
+      message: "视觉模型连接正常",
     })
   } catch (error) {
     const msg = error instanceof Error ? error.message : "未知错误"
