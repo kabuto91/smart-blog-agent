@@ -142,6 +142,18 @@ describe("ensureLayoutContract", () => {
     const out = ensureLayoutContract(LAYOUT)
     expect(out).not.toContain("margin-inline: auto !important")
   })
+
+  it("标签云居中兜底排除详情页正文标签，且保持低特异性", () => {
+    const out = ensureLayoutContract(LAYOUT)
+    expect(out).toContain(
+      ':where([data-page-host] [data-content-type="dynamic-tags"]:not([data-content="article-tags"])'
+    )
+    expect(out).toContain("[data-content-type=\"dynamic-categories\"]")
+    expect(out).toContain("margin-bottom: 18px;")
+    expect(out).not.toMatch(
+      /^\[data-page-host\] \[data-content-type="dynamic-tags"\]/m
+    )
+  })
 })
 
 describe("导航留白契约（--nav-h / --nav-clearance 分离）", () => {

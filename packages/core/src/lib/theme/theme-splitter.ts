@@ -69,6 +69,17 @@ export const THEME_SAFETY_CSS = `/* === theme-safety: 溢出安全兜底，勿�
    上方卡片），视觉上挤成一团。全部 :where() 特异性 0，主题自己的间距规则优先。 */
 :where([data-page-host] .crumbs) { margin-bottom: 12px; }
 :where([data-page-host] .stat-strip) { margin-top: 24px; }
+/* 标签/分类胶囊列表：LLM 常只写 flex-wrap 不写 justify-content，
+   标签不足一行时全部靠左、与居中的区块标题错位；详情页正文标签
+   （data-content="article-tags"）保持原样，不强制居中。 */
+:where([data-page-host] [data-content-type="dynamic-tags"]:not([data-content="article-tags"]),
+  [data-page-host] [data-content-type="dynamic-categories"]) {
+  justify-content: center;
+  text-align: center;
+  /* 下方常紧跟 .ornament 装饰线；骨架只给 section-head 里的线留了 margin，
+     这里的线 margin 为 0，会贴到胶囊上甚至视觉重叠。 */
+  margin-bottom: 18px;
+}
 /* === /theme-safety === */`
 
 /**

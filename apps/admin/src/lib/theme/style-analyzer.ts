@@ -357,7 +357,9 @@ function checkCardConsistency(css: string, warnings: string[]): void {
   // 瀑布流按内容高度错落，「等高 / 尾部贴底」是普通网格的要求，
   // 在 columns 布局下强求反而会诱导 LLM 把卡片拉平、破坏封面契约。
   const masonry =
-    hasMasonryColumns(css) || /break-inside\s*:\s*avoid/i.test(css)
+    hasAutoFitGrid(css) ||
+    /(?:^|[;{])\s*(?:columns|column-count|column-width)\s*:/im.test(css) ||
+    /break-inside\s*:\s*avoid/i.test(css)
   const missing: string[] = []
   if (!masonry) {
     if (
@@ -379,15 +381,94 @@ function checkCardConsistency(css: string, warnings: string[]): void {
   )
 }
 
-/** 骨架是否已采用多列瀑布流（columns / column-count / column-width）。
- * 只看主样式：@media 里的 columns:1 之类降级规则不代表桌面端有多列容器，
- * 拿它当依据会漏掉「桌面端仍是单列/等高网格」的真实缺陷。 */
-function hasMasonryColumns(css: string): boolean {
-  const mainCss = css.replace(
+/** 去掉 @media 块，只看桌面端主样式。 */
+function stripMediaQueries(css: string): string {
+  return css.replace(
     /@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/gi,
     " "
   )
-  return /(?:^|[;{])\s*(?:columns|column-count|column-width)\s*:/im.test(mainCss)
+}
+
+/** 骨架是否已采用 auto-fit 自适应网格（唯一合规的多列列表写法）。 */
+function hasAutoFitGrid(css: string): boolean {
+  return /grid-template-columns\s*:\s*repeat\(\s*auto-fit\s*,/i.test(
+    stripMediaQueries(css)
+  )
+}
+
+/** 检查标签/分类云是否居中且与下方装饰线留出间距（warn，渲染层另有兜底）。 */
+function checkTaxonomyClouds(
+  css: string,
+  pages: Record<string, string>,
+  warnings: string[]
+): void {
+  const classes = new Set<string>()
+  for (const html of Object.values(pages)) {
+    if (!html) continue
+    const doc = new JSDOM(html).window.document
+    const clouds = Array.from(
+      doc.querySelectorAll(
+        '[data-content-type="dynamic-tags"]:not([data-content="article-tags"]), [data-content-type="dynamic-categories"]'
+      )
+    )
+    for (const el of clouds) {
+      for (const cls of (el.getAttribute("class") ?? "").split(/\s+/)) {
+        if (cls) classes.add(cls)
+      }
+    }
+  }
+  if (classes.size === 0) return
+
+  const bodies = parseRuleBlocks(css)
+    .filter((b) =>
+      b.selectors.some((sel) =>
+        Array.from(classes).some((cls) =>
+          new RegExp(`\\.${cls}(?![\\w-])`).test(sel)
+        )
+      )
+    )
+    .map((b) => b.body)
+    .join("\n")
+  if (!/(?:justify-content|text-align)\s*:\s*center/i.test(bodies)) {
+    warnings.push(
+      "标签云/分类云缺少 justify-content:center（或 text-align:center）：标签会靠左、与居中的区块标题错位；渲染期会兜底居中，生成时应直接写对"
+    )
+  }
+  const mb = lastDecl(bodies, "margin-bottom")
+  if (!mb || /^(?:0|none|0px|0rem)$/i.test(mb)) {
+    warnings.push(
+      "标签云/分类云缺少 margin-bottom（≥16px）：下方的 .ornament 装饰线 margin 为 0，会贴到标签上造成重叠"
+    )
+  }
+}
+
+/**
+ * 旧写法告警：CSS 多列与 grid auto-fill 在真实文章数不足时会把空列留在右侧，
+ * 与居中的区块标题错位；渲染兜底会修，但生成端应直接写对。
+ */
+function checkLegacyListColumns(
+  css: string,
+  pages: Record<string, string>,
+  warnings: string[]
+): void {
+  const selectors = collectListContainerSelectors(pages)
+  if (selectors.length === 0) return
+  const mainCss = stripMediaQueries(css)
+  for (const block of parseRuleBlocks(mainCss)) {
+    const hitsList = block.selectors.some((sel) =>
+      selectors.some((target) => sel.includes(target.replace(/^\./, "")))
+    )
+    if (!hitsList) continue
+    const legacy =
+      /(?:^|[;])\s*(?:columns|column-count|column-width|column-gap)\s*:/i.test(
+        block.body
+      ) || /grid-template-columns\s*:[^;]*auto-fill/i.test(block.body)
+    if (!legacy) continue
+    warnings.push(
+      "文章列表容器使用了 CSS columns / column-gap 或 grid auto-fill：真实文章数不足时右侧会留空列、与居中标题错位（渲染期会强制转 auto-fit）。请直接写 grid-template-columns:repeat(auto-fit,minmax(280px,1fr))"
+    )
+    return
+  }
 }
 
 /** 文章卡片封面容器类（card-cover / post-thumb 等），用于识别纯 CSS 假封面。 */
@@ -432,9 +513,9 @@ function checkArticleCoverSlots(
 
 /** 瀑布流契约两条缺陷的 issue 文案（checkMasonryContract 与 patchSkeletonCssDefects 共用）。 */
 const MASONRY_COLUMNS_ISSUE =
-  '文章卡片已使用 <img data-map="cover">，但骨架 CSS 没有多列瀑布流容器：请给列表容器写 display:block + columns:280px + column-gap，让有封面/无封面卡片自然错落；固定 grid + align-items:stretch 会把带图卡片拉平'
+  '文章卡片已使用 <img data-map="cover">，但骨架 CSS 没有自适应多列网格：请给列表容器写 display:grid + grid-template-columns:repeat(auto-fit,minmax(280px,1fr)) + column-gap:22px + align-items:start，让有封面/无封面卡片自然错落且右侧不留空列；禁止 columns / auto-fill / align-items:stretch'
 const MASONRY_BREAK_ISSUE =
-  "瀑布流卡片缺 break-inside:avoid：封面卡片会在分栏处被拆成两半，请给卡片容器补 break-inside:avoid + height:auto + margin-bottom"
+  "多列卡片缺 height:auto / margin-bottom：卡片高度必须由内容决定，并保留纵向间距；不要写固定 height 或 align-items:stretch"
 
 /**
  * 瀑布流契约（骨架级 error）：页面一旦用了 <img data-map="cover">，
@@ -451,14 +532,16 @@ function checkMasonryContract(
   )
   if (!usesCoverImg) return
 
-  if (!hasMasonryColumns(css)) {
+  if (!hasAutoFitGrid(css)) {
     skeletonIssues.push(MASONRY_COLUMNS_ISSUE)
   }
+  // 旧的 columns 瀑布流在渲染期会被强制转成 auto-fit 网格，break-inside 已无害；
+  // 但仍要求卡片高度自然、保留 margin-bottom，避免等高/贴死。
   const cardBodies = parseRuleBlocks(css)
     .filter((b) => b.selectors.some((s) => CARD_SELECTOR_RE.test(s)))
     .map((b) => b.body)
     .join("\n")
-  if (!/break-inside\s*:\s*avoid/i.test(cardBodies)) {
+  if (!/height\s*:\s*auto/i.test(cardBodies) || !/margin-bottom\s*:/i.test(cardBodies)) {
     skeletonIssues.push(MASONRY_BREAK_ISSUE)
   }
 }
@@ -555,13 +638,13 @@ export function patchSkeletonCssDefects(
 
   const patches: string[] = []
 
-  if (!hasMasonryColumns(css)) {
+  if (!hasAutoFitGrid(css)) {
     const listSel = collectListContainerSelectors(pages)
     if (listSel.length > 0) {
       patches.push(
-        `/* theme-patch: 瀑布流多列容器（程序化修补，勿手工修改） */\n${listSel.join(
+        `/* theme-patch: 自适应多列网格容器（程序化修补，勿手工修改） */\n${listSel.join(
           ", "
-        )}{display:block !important;columns:280px !important;column-gap:24px !important;column-fill:balance !important}`
+        )}{display:grid !important;grid-template-columns:repeat(auto-fit,minmax(280px,1fr)) !important;column-gap:22px !important;row-gap:0 !important;align-items:start !important}`
       )
     }
   }
@@ -570,13 +653,13 @@ export function patchSkeletonCssDefects(
     .filter((b) => b.selectors.some((s) => CARD_SELECTOR_RE.test(s)))
     .map((b) => b.body)
     .join("\n")
-  if (!/break-inside\s*:\s*avoid/i.test(cardBodies)) {
+  if (!/height\s*:\s*auto/i.test(cardBodies) || !/margin-bottom\s*:/i.test(cardBodies)) {
     const cardSel = collectCardSelectors(pages)
     if (cardSel.length > 0) {
       patches.push(
-        `/* theme-patch: 瀑布流卡片不可拆列（程序化修补，勿手工修改） */\n${cardSel.join(
+        `/* theme-patch: 卡片高度自然化（程序化修补，勿手工修改） */\n${cardSel.join(
           ", "
-        )}{break-inside:avoid !important;height:auto !important;margin-bottom:24px !important}`
+        )}{height:auto !important;margin-bottom:24px !important}`
       )
     }
   }
@@ -674,9 +757,10 @@ function checkArticleCardScale(
       .join("\n")
     if (!body.trim()) continue
     const masonry = /(?:^|[;{])\s*(?:columns|column-count|column-width)\s*:/im.test(body)
-    const autoGrid =
-      /grid-template-columns\s*:[^;]*(?:auto-fill|auto-fit|minmax)/i.test(body)
-    if (masonry || autoGrid) continue
+    const autoFit = /grid-template-columns\s*:[^;]*auto-fit/i.test(body)
+    // columns/auto-fill 虽会在渲染期被转网格，但这里不算「单列全宽」误报；
+    // 旧写法的告警由 checkLegacyListColumns 单独给出。
+    if (masonry || autoFit) continue
     const listHasCover = Object.values(pages).some(
       (html) =>
         html &&
@@ -690,7 +774,7 @@ function checkArticleCardScale(
   }
   if (notMultiCol.length > 0) {
     skeletonIssues.push(
-      `文章列表容器（${notMultiCol.join(", ")}）是单列全宽排布却带封面插槽：全宽封面图会把卡片撑成一屏大卡，请改多列（display:block + columns:280px + column-gap 瀑布流，或 grid + repeat(auto-fill, minmax(280px, 1fr))），让带封面/无封面卡片自然错落`
+      `文章列表容器（${notMultiCol.join(", ")}）是单列全宽排布却带封面插槽：全宽封面图会把卡片撑成一屏大卡，请改自适应网格 display:grid + grid-template-columns:repeat(auto-fit,minmax(280px,1fr)) + align-items:start，让带封面/无封面卡片自然错落且右侧不留空列`
     )
   }
 }
@@ -851,6 +935,8 @@ export function analyzeSkeletonStyles(
     checkCardPositionStyles(css, skeletonIssues)
     checkCardConsistency(css, warnings)
     checkMasonryContract(css, pages, skeletonIssues)
+    checkLegacyListColumns(css, pages, warnings)
+    checkTaxonomyClouds(css, pages, warnings)
     checkArticleCardScale(css, pages, skeletonIssues)
     checkContentWidth(css, skeletonIssues, warnings)
     checkMediaQueries(css, warnings)

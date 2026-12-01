@@ -69,6 +69,7 @@
 - 主题生图提示词必须按 enableImageGen 条件注入：未开启时保持「禁止任何图片素材」原规则与原 invoke 路径；开启时才注入 AI 配图规则并绑定 generate_image（整次运行共享 6 张额度，每页最多 2 张）
 - 文章生成同理：未勾选或未配置生图模型时 /api/articles/generate 必须保持原 llm.stream 单次流式；启用时走 runWithTools（3 张预算），SSE 额外下发 tool_call/image 事件驱动对话框进度
 - Dynamic article lists must not keep CSS multi-column (`columns:Npx`) or grid `auto-fill` at render time; mergeThemePage normalizes them to `auto-fit` grid so a partial list never leaves an empty right column under a centered section title
+- Tag/category clouds (`dynamic-tags` except `article-tags`, and `dynamic-categories`) must be centered by theme-safety and keep an 18px bottom margin; generated themes often set only `flex-wrap` without `justify-content`, leaving pills left-aligned under a centered section title, and the following `.ornament` line has `margin:0` so it touches/overlaps the pills
 ## Engineering Conventions
 - content-renderer.ts handles dynamic content replacement by querying data-map attributes
 - theme-splitter.ts validates data-content coverage and triggers LLM revision for missing attributes
@@ -121,6 +122,7 @@
 - 通用生图服务 lib/llm/image-gen.ts 承载 provider 适配（OpenAI images / DashScope 同步+异步 / 硅基流动 image_size+batch_size）与 SLOT_SPECS 槽位画幅；硅基流动 Qwen-Image 只接受官方推荐尺寸（1664x928 / 1584x1056 / 1328x1328 等），不要发 OpenAI 的 size/n；Qwen-Image-Edit 强制要求 image 原图（实测 Missing required key: image），不能当纯文生图用；cover-gen.ts 只保留提示词提炼与 cover 槽位薄封装；/api/vision-config/test 改为 chat/completions 握手，/api/image-config/test 才做真实生图握手
 - generate_image 工具按次用 createGenerateImageTool({maxImages,onCall}) 创建，预算计数器在闭包内隔离；失败返回文本让模型回退纯 CSS，绝不抛错；颜色分析抽到 lib/image-colors.ts 与 image-search.ts 共用
 - 共享 agents/tool-loop.ts 的 runWithTools：最多 maxRounds 轮工具后强制再调一次模型输出最终文本；bindTools 是可选方法，不支持时降级为普通流式调用
+- Theme generation prompt, style-analyzer and render-time theme-safety are aligned on `repeat(auto-fit,minmax(280px,1fr))` for dynamic lists: prompt forbids `columns`/`auto-fill`, audit warns on legacy写法 and on uncentered taxonomy clouds, and patchSkeletonCssDefects injects auto-fit grid instead of `columns:280px`
 - 主题页入库前用 lib/theme/image-guard.ts 机械清理：只允许 /api/uploads/ 站内图、头像空 src 占位与 data-map="cover" 插槽，外链清空 src、超出每页 2 张的图移除；themes/generate 路由用「用户勾选 ∧ isImageGenConfigured」双重门控；续生 PendingRun 必须保存 enableImageGen 保持一致
 - buildArticleSystemPrompt(enableImageGen) 只在开启时追加正文插图规则；文章工具返回值中的 /api/uploads/ 地址由路由包装层提取并下发 image 事件，封面后置生成与正文插图互不冲突
 ## Lessons Learned

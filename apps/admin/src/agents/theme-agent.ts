@@ -190,7 +190,7 @@ const DYNAMIC_ARTICLES_RULE = `- 文章列表区域用 <section data-content="ar
  */
 const CARD_LAYOUT_CONTRACT = `【重复卡片一致性契约】（文章卡片、列表项等同类重复单元必须全部遵守）
 - 同组卡片必须结构、类名、字号、颜色、间距完全一致；**禁止**用 :nth-child / :first-child / :last-child / 直接子选择器 (>) 给同类卡片设置不同的 font-size、color、padding、margin、width、height。渲染期会为每张卡片包裹一层链接，位置选择器会失效或错配，导致同组卡片样式不一致。差异化只允许用在**不改变布局与文字样式**的装饰性伪元素（::before/::after 的几何纹理）上。
-- 卡片组用瀑布流而非强制等高：列表容器 display:block + columns:280px（列数随宽度自适应）+ column-gap，或 grid + repeat(auto-fill, minmax(280px, 1fr)) + align-items:start；卡片 height:auto + break-inside:avoid + margin-bottom 作为列间距。**禁止** align-items:stretch / 卡片 height:100% 强制拉平——有封面与无封面的卡片本来就应高低错落。卡片内部仍用 display:flex + flex-direction:column，底部标签/日期用 margin-top:auto 贴底，保证单卡内部层次稳定。
+- 卡片组用自适应网格而非强制等高：列表容器 **只能** 用 'display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); column-gap:22px; row-gap:0; align-items:start'。**禁止** CSS 多列 'columns / column-count / column-width'，也禁止 'auto-fill'（渲染端会把它们强制转成 auto-fit 网格，但生成时就写对可避免版式突变）；卡片 height:auto + margin-bottom 作为列间距。**禁止** align-items:stretch / 卡片 height:100% 强制拉平——有封面与无封面的卡片本来就应高低错落。卡片内部仍用 display:flex + flex-direction:column，底部标签/日期用 margin-top:auto 贴底，保证单卡内部层次稳定。
 - **卡片尺寸自然化（禁止一屏一卡）**：**禁止**给文章卡片设置 min-height（包括 min(560px, 64vh) 这类视口高拉伸）或固定 height，卡片高度必须由内容与封面图自然决定；**禁止**单列全宽纵列流（一屏一卡、左图右文横排 hero 大卡）——每张卡会占满整块屏幕，无封面的卡只剩一段文字时更是一大片空白。带封面的卡同样是「封面上、正文下」的小卡，只是自然高一点。列表必须多列小卡排布（列宽约 280px，列数随屏宽自适应）。
 - 标题与摘要必须钳制行数：标题 -webkit-line-clamp:2、摘要 -webkit-line-clamp:3，并配套 display:-webkit-box、-webkit-box-orient:vertical、overflow:hidden，避免长标题把卡片内容顶歪、标签上下错位。
 - **hover / focus / 过渡态禁止改变任何影响布局的属性**：font-size、line-height、letter-spacing、padding、margin、width、height、gap、display、position 一律不允许；只允许 color、background-color、border-color、box-shadow、opacity、text-shadow，以及不引起重排的 transform（卡片内部装饰元素的 scale 可用，整卡 translateY 不超过 4px）。禁止在 hover 里放大标题、加大内边距或大幅上浮卡片——这会造成文字重排、卡片与相邻卡片错落。
@@ -204,7 +204,7 @@ const CARD_LAYOUT_CONTRACT = `【重复卡片一致性契约】（文章卡片�
 const LAYOUT_WIDTH_CONTRACT = `【正文区宽度与填充契约】（避免宽屏上右侧留出一大块空白）
 - [data-page-host] 是全站唯一正文容器：必须 box-sizing:border-box；**禁止**给它设置固定/百分比宽度、max-width 或 grid-template-columns。需要为左侧固定导航留位时只用 margin-left / padding-left（叠加 width:100% 会横向溢出）。
 - 正文里的限宽容器（.wrap / .container / .section 等）必须**同时**写 width:100%、max-width:min(100% - 2×水平内边距, 1440px)、margin-inline:auto；只写 max-width 不写居中，宽屏上内容会全挤在左侧、右侧空出一大块。max-width 不要小于 1200px，否则大屏仍会留下明显空白。
-- **所有多列网格**（文章卡片网格、统计数字条、特性卡片、时间线、指标卡等）都必须用 repeat(auto-fill, minmax(280px, 1fr)) 或 repeat(auto-fit, minmax(240px, 1fr))，让列数随可用宽度自动增加；**禁止**写死 repeat(2, 1fr) / repeat(3, 1fr) / grid-template-columns: 1fr 1fr 这类固定列数，也禁止给网格容器单独设 max-width。固定列数下若子项数不是列数的整数倍，最后一行会露出容器背景形成一大块空白、并把下一区块顶出异常间隔；大屏上也会空出整列。
+- **所有多列网格**（文章卡片网格、统计数字条、特性卡片、时间线、指标卡等）都必须用 'repeat(auto-fit, minmax(240px~280px, 1fr))'，让列数随可用宽度自动增加、空轨道自动折叠；**禁止** 'auto-fill'、**禁止** CSS 多列 'columns'、'column-count'、'column-width'，也**禁止**写死 repeat(2, 1fr) / repeat(3, 1fr) / grid-template-columns: 1fr 1fr 这类固定列数和给网格容器单独设 max-width。固定列数/auto-fill/多列布局下若子项数不足，右侧会留一整列空白、与居中的区块标题明显错位。
 - 若设计「主内容 + 侧栏」双列（如 1fr 280px），侧栏必须有可见内容（作者卡 / 标签云 / 分类 / 归档）；没有内容时直接用单列，禁止预留空列。响应式断点把双列折叠成单列时，不要留下空的 grid 列。
 - 网格子项数必须与列数匹配：固定列数时列数必须能整除子项数（4 个统计项就用 4 列或 2 列，**不要** 3 列），否则最后一行会露出容器背景，形成一大块空白。
 - 相邻区块之间必须保留明显的垂直间距（≥16px）：面包屑与下方 kicker/标题、统计条与上方卡片网格、章节与章节之间都不能紧贴成一团；同理标题→描述、描述→按钮组之间也要有呼吸感。紧贴的两行不同层级的文字会被看成一句排坏的文本。
@@ -215,7 +215,8 @@ const DYNAMIC_TAG_RULE = `- 标签云/标签列表区域用 <div data-content="t
 - **文章详情页底部的「文章标签」区同样必须用 dynamic-tags 标记**（data-content="article-tags" data-content-type="dynamic-tags" data-content-scope="article"），渲染时会用**该文章的真实标签**及其链接替换；不要把文章标签写成普通 text 字段（那样会显示编造的假标签且无法点击）；
 - 若详情页侧栏另有「标签云」，它用全站热门标签，请显式标注 data-content-scope="site"（不标注时按位置自动判断，侧栏里的会自动视为全站标签）；
 - 若设计了分类列表区域，用 data-content-type="dynamic-categories" 同理标记（模板内 data-map="name" 标记分类名）。
-- 请勿用静态链接硬编码标签/分类列表——运行时会用后台维护的真实标签/分类自动替换（即便列表内同时混有标签与分类链接、或仅为分类链接，也会被替换）。`
+- 请勿用静态链接硬编码标签/分类列表——运行时会用后台维护的真实标签/分类自动替换（即便列表内同时混有标签与分类链接、或仅为分类链接，也会被替换）；
+- 标签云/分类胶囊容器必须同时写 'display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-bottom:18px'。只写 flex-wrap 会让标签靠左、与居中标题错位；下方若紧跟 '.ornament' 等装饰线，必须靠容器 margin-bottom 留出 ≥16px 间距，不能只给 '.section-head .ornament' 写 margin-top（标签下方的那条线不在 section-head 里）。`
 
 /** 动态内容识别规则：统一指导 LLM 判断区块属于动态列表还是静态文本。 */
 const DYNAMIC_CONTENT_RULE = `【动态内容识别规则】生成页面时，先判断每个区块属于「动态列表」还是「静态文本」：

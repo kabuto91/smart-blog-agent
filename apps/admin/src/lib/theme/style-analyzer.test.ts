@@ -422,13 +422,13 @@ describe("文章卡片封面与瀑布流契约", () => {
   const MASONRY_CSS = `
 :root { --nav-h:64px; --bg:#f7f4ef; --main:#1a1a2e; --accent:#e5a83d; --radius:8px; }
 body { background:var(--bg); color:var(--main); font-family:Georgia,serif; transition:background .3s; }
-.post-grid { display:block; columns:280px; column-gap:20px; }
-.post-card { display:flex; flex-direction:column; height:auto; break-inside:avoid; margin-bottom:20px; }
+.post-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); column-gap:20px; row-gap:0; align-items:start; }
+.post-card { display:flex; flex-direction:column; height:auto; margin-bottom:20px; }
 .post-card__title { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .post-card__tags { margin-top:auto; }
 .post-card:hover { color:var(--accent); box-shadow:0 4px 16px rgba(0,0,0,.12); }
 .card-cover img { display:block; width:100%; height:auto; object-fit:cover; }
-@media(max-width:768px) { .post-grid{columns:1} }
+@media(max-width:768px) { .post-grid{grid-template-columns:1fr} }
 `
   const masonrySkeleton = (css = MASONRY_CSS) =>
     `<!DOCTYPE html><html><head><style>${css}</style></head><body>
@@ -459,30 +459,30 @@ body { background:var(--bg); color:var(--main); font-family:Georgia,serif; trans
     expect(report.pageIssues.home ?? []).toHaveLength(0)
     expect(
       report.skeletonIssues.filter(
-        (s) => s.includes("多列瀑布流容器") || s.includes("break-inside")
+        (s) => s.includes("自适应多列网格") || s.includes("height:auto / margin-bottom")
       )
     ).toHaveLength(0)
   })
 
-  it("用了封面 img 但骨架仍是等高 grid → 骨架级 error（缺多列容器）", () => {
+  it("用了封面 img 但骨架仍是等高 grid → 骨架级 error（缺自适应网格）", () => {
     const report = analyzeSkeletonStyles(GOOD_SKELETON, {
       home: coverPage(IMG_COVER),
     })
     expect(
-      report.skeletonIssues.some((s) => s.includes("多列瀑布流容器"))
+      report.skeletonIssues.some((s) => s.includes("自适应多列网格"))
     ).toBe(true)
     expect(
-      report.skeletonIssues.some((s) => s.includes("break-inside:avoid"))
+      report.skeletonIssues.some((s) => s.includes("height:auto / margin-bottom"))
     ).toBe(true)
   })
 
-  it("有多列但卡片缺 break-inside:avoid → 骨架级 error", () => {
-    const css = MASONRY_CSS.replace(" break-inside:avoid;", "")
+  it("有多列但卡片被固定高度/无间距 → 骨架级 error", () => {
+    const css = MASONRY_CSS.replace("height:auto; margin-bottom:20px;", "height:420px;")
     const report = analyzeSkeletonStyles(masonrySkeleton(css), {
       home: coverPage(IMG_COVER),
     })
     expect(
-      report.skeletonIssues.some((s) => s.includes("break-inside:avoid"))
+      report.skeletonIssues.some((s) => s.includes("height:auto / margin-bottom"))
     ).toBe(true)
   })
 
@@ -503,24 +503,26 @@ body { background:var(--bg); color:var(--main); font-family:Georgia,serif; trans
     const report = analyzeSkeletonStyles(GOOD_SKELETON, { home: page })
     expect(report.pageIssues.home?.join(" ") ?? "").not.toContain("假封面")
     expect(
-      report.skeletonIssues.filter((s) => s.includes("多列瀑布流容器"))
+      report.skeletonIssues.filter((s) => s.includes("自适应多列网格"))
     ).toHaveLength(0)
   })
 
-  it("程序化补丁：缺多列 + 缺 break-inside 直接补 CSS，修后不再报骨架级 error", () => {
-    const css = MASONRY_CSS.replace("columns:280px; column-gap:20px;", "")
-      .replace(" break-inside:avoid;", "")
+  it("程序化补丁：缺自适应网格 + 缺卡片间距直接补 CSS，修后不再报骨架级 error", () => {
+    const css = MASONRY_CSS.replace(
+      "grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); column-gap:20px; row-gap:0; align-items:start;",
+      ""
+    ).replace("height:auto; margin-bottom:20px;", "")
     const skeleton = masonrySkeleton(css)
     const page = coverPage(IMG_COVER)
     const patched = patchSkeletonCssDefects(skeleton, { home: page })
     expect(patched.fixed.length).toBeGreaterThan(0)
     expect(patched.layoutHtml).toContain("theme-patch")
-    expect(patched.layoutHtml).toContain("columns:280px")
-    expect(patched.layoutHtml).toContain("break-inside:avoid")
+    expect(patched.layoutHtml).toContain("repeat(auto-fit,minmax(280px,1fr))")
+    expect(patched.layoutHtml).toContain("height:auto")
     const report = analyzeSkeletonStyles(patched.layoutHtml, { home: page })
     expect(
       report.skeletonIssues.filter(
-        (s) => s.includes("多列瀑布流容器") || s.includes("break-inside")
+        (s) => s.includes("自适应多列网格") || s.includes("height:auto / margin-bottom")
       )
     ).toHaveLength(0)
   })
@@ -532,7 +534,7 @@ body { background:var(--bg); color:var(--main); font-family:Georgia,serif; trans
     const report = analyzeSkeletonStyles(patched.layoutHtml, { home: page })
     expect(
       report.skeletonIssues.filter(
-        (s) => s.includes("多列瀑布流容器") || s.includes("break-inside")
+        (s) => s.includes("自适应多列网格") || s.includes("height:auto / margin-bottom")
       )
     ).toHaveLength(0)
   })
@@ -552,6 +554,39 @@ body { background:var(--bg); color:var(--main); font-family:Georgia,serif; trans
     })
     expect(patched.fixed).toHaveLength(0)
     expect(patched.layoutHtml).toBe(skeleton)
+  })
+
+  it("旧 columns / auto-fill 列表写法给 warn，不误报单列 error", () => {
+    const legacyCss = MASONRY_CSS.replace(
+      "display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); column-gap:20px; row-gap:0; align-items:start;",
+      "display:block; columns:280px; column-gap:20px;"
+    )
+    const report = analyzeSkeletonStyles(masonrySkeleton(legacyCss), {
+      home: coverPage(IMG_COVER),
+    })
+    expect(
+      report.warnings.some((w) => w.includes("CSS columns / column-gap"))
+    ).toBe(true)
+    expect(
+      report.skeletonIssues.some((s) => s.includes("单列全宽排布"))
+    ).toBe(false)
+  })
+
+  it("标签云缺居中/间距给 warn，写对则无", () => {
+    const page = `<div class="tag-cloud" data-content="tag-cloud" data-content-type="dynamic-tags"><a href="#" data-map="link"><span data-map="name">标签</span></a></div>`
+    const bad = analyzeSkeletonStyles(masonrySkeleton(), { home: page })
+    expect(
+      bad.warnings.some((w) => w.includes("标签云/分类云缺少 justify-content"))
+    ).toBe(true)
+    expect(
+      bad.warnings.some((w) => w.includes("标签云/分类云缺少 margin-bottom"))
+    ).toBe(true)
+
+    const goodCss = `${MASONRY_CSS}\n.tag-cloud{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-bottom:18px}`
+    const good = analyzeSkeletonStyles(masonrySkeleton(goodCss), { home: page })
+    expect(
+      good.warnings.some((w) => w.includes("标签云/分类云"))
+    ).toBe(false)
   })
 })
 

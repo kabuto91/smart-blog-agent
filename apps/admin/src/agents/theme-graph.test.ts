@@ -343,8 +343,8 @@ describe("createThemeGraph", () => {
       warns.some((w) => w.includes("已自动修补骨架 CSS"))
     ).toBe(true)
     expect(res.layoutHtml).toContain("theme-patch")
-    expect(res.layoutHtml).toContain("columns:280px")
-    expect(res.layoutHtml).toContain("break-inside:avoid")
+    expect(res.layoutHtml).toContain("repeat(auto-fit,minmax(280px,1fr))")
+    expect(res.layoutHtml).toContain("height:auto")
   })
 
   it("页面生成为空时判失败，并定向重新生成该页", async () => {
