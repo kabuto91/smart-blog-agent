@@ -125,6 +125,10 @@
 - Theme generation prompt, style-analyzer and render-time theme-safety are aligned on `repeat(auto-fit,minmax(280px,1fr))` for dynamic lists: prompt forbids `columns`/`auto-fill`, audit warns on legacy写法 and on uncentered taxonomy clouds, and patchSkeletonCssDefects injects auto-fit grid instead of `columns:280px`
 - 主题页入库前用 lib/theme/image-guard.ts 机械清理：只允许 /api/uploads/ 站内图、头像空 src 占位与 data-map="cover" 插槽，外链清空 src、超出每页 2 张的图移除；themes/generate 路由用「用户勾选 ∧ isImageGenConfigured」双重门控；续生 PendingRun 必须保存 enableImageGen 保持一致
 - buildArticleSystemPrompt(enableImageGen) 只在开启时追加正文插图规则；文章工具返回值中的 /api/uploads/ 地址由路由包装层提取并下发 image 事件，封面后置生成与正文插图互不冲突
+- 合集编辑弹窗的「AI 生成封面」勾选必须受 imageGenConfigured 门控；勾选后由用户显式点「生成封面」调用 /api/collections/generate-cover（复用 cover 槽位 + saveUpload），成功后回填链接并取消勾选，保存不再触发生图；buildCoverPrompt 第四参数 subject="collection" 时改用合集专属提示词与标签
+- Cross-tool shared context protocol: project .workbuddy/memory/ (daily logs + MEMORY.md index) is shared readable context for all agents; read the index first then pick the specific YYYY-MM-DD.md, never bulk-load all logs; logs are append-only; refined rules still go to root MEMORY.md only (the index holds no refined entries — no second refined-memory layer); lines to distill are marked with a trailing #share and collected suggest-only by scripts/sync-shared-memory.ps1
+- scripts/sync-shared-memory.ps1 is the shared-memory sync entry: section union/dedup merge of root MEMORY.md <-> Trae project_memory.md + drift report + .workbuddy/memory index-coverage check + #share distill-candidate report (UTF-8 BOM required for PowerShell 5.1; scripts/merge-memory.ps1 stays as a compatible alias)
+- User-level ~/.workbuddy/ is never shared, read, or referenced as project config by any agent; only project-level .workbuddy/memory/ participates in cross-tool sharing
 ## Lessons Learned
 - koa-connect wrapper caused ctx leaks; native Koa middleware is required instead
 - Incorrect placement of data-map="body" outside its container leads to redundant sample content

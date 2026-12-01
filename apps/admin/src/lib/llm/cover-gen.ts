@@ -25,6 +25,17 @@ const COVER_PROMPT_SYSTEM = `你是资深博客封面插画师。请根据给定
 - 画面中不要出现任何文字、字母、水印、logo；
 - 直接输出提示词本身（可用中文），不要解释、不要引号、不要 markdown。`
 
+const COLLECTION_COVER_PROMPT_SYSTEM = `你是资深博客封面插画师。请根据给定的系列合集信息，输出一段“文生图”提示词，用于生成合集封面图。
+
+要求：
+- 画面为横版 16:9 博客头图，构图适配横向裁切；
+- 用视觉隐喻表达该系列合集贯穿始终的主题，不要画简介里没有依据的元素；
+- 风格现代、简洁、有质感，适合作为博客合集封面；
+- 画面中不要出现任何文字、字母、水印、logo；
+- 直接输出提示词本身（可用中文），不要解释、不要引号、不要 markdown。`
+
+export type CoverSubject = "article" | "collection"
+
 /** 正文太长时只取前缀，封面只需要文章主旨。 */
 const MAX_CONTENT_CHARS = 2000
 
@@ -46,11 +57,13 @@ function contentToText(content: unknown): string {
 export async function buildCoverPrompt(
   title: string,
   excerpt: string,
-  content: string
+  content: string,
+  subject: CoverSubject = "article"
 ): Promise<string> {
-  const articleInfo = [
-    title && `【标题】${title}`,
-    excerpt && `【摘要】${excerpt}`,
+  const isCollection = subject === "collection"
+  const sourceInfo = [
+    title && `【${isCollection ? "合集名称" : "标题"}】${title}`,
+    excerpt && `【${isCollection ? "合集简介" : "摘要"}】${excerpt}`,
     content && `【正文节选】${content.slice(0, MAX_CONTENT_CHARS)}`,
   ]
     .filter(Boolean)
@@ -58,8 +71,8 @@ export async function buildCoverPrompt(
 
   const llm = await createLLM()
   const response = await llm.invoke([
-    new SystemMessage(COVER_PROMPT_SYSTEM),
-    new HumanMessage(articleInfo || "（文章内容为空）"),
+    new SystemMessage(isCollection ? COLLECTION_COVER_PROMPT_SYSTEM : COVER_PROMPT_SYSTEM),
+    new HumanMessage(sourceInfo || (isCollection ? "（合集信息为空）" : "（文章内容为空）")),
   ])
 
   const prompt = contentToText(response.content)

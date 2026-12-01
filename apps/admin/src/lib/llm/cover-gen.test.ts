@@ -1,9 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
-vi.mock("./client", () => ({
-  createLLM: vi.fn(async () => ({
-    invoke: async () => ({ content: '提示词：「横版博客封面，蓝色调」' }),
+const { invokeMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn(async (_messages: unknown) => ({
+    content: '提示词：「横版博客封面，蓝色调」',
   })),
+}))
+
+vi.mock("./client", () => ({
+  createLLM: vi.fn(async () => ({ invoke: invokeMock })),
 }))
 vi.mock("./model-config", () => ({ getActiveConfig: vi.fn(async () => null) }))
 
@@ -37,6 +41,16 @@ describe("buildCoverPrompt", () => {
   it("清理 markdown 围栏、引号与「提示词：」前缀", async () => {
     const prompt = await buildCoverPrompt("标题", "摘要", "正文")
     expect(prompt).toBe("横版博客封面，蓝色调")
+  })
+
+  it("合集场景使用合集标签与专属提示词", async () => {
+    invokeMock.mockClear()
+    await buildCoverPrompt("前端进阶", "从入门到实战", "", "collection")
+    const messages = invokeMock.mock.calls[0][0] as Array<{ content: string }>
+    expect(messages[0].content).toContain("系列合集信息")
+    expect(messages[1].content).toContain("【合集名称】前端进阶")
+    expect(messages[1].content).toContain("【合集简介】从入门到实战")
+    expect(messages[1].content).not.toContain("正文节选")
   })
 })
 

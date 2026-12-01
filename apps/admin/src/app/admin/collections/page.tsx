@@ -25,8 +25,10 @@ import {
   Link,
   Unlink,
   Upload,
+  Sparkles,
 } from "lucide-react"
 import type { ArticleListItem } from "@smart-blog/core/lib/articles"
+import { useAppStore } from "@/lib/store/app-store"
 
 interface CollectionItem {
   id: string
@@ -50,6 +52,9 @@ interface CollectionArticle extends ArticleListItem {
 }
 
 export default function CollectionsPage() {
+  const imageGenConfigured = useAppStore((s) => s.imageGenConfigured)
+  const loadCapabilities = useAppStore((s) => s.loadCapabilities)
+
   const [collections, setCollections] = useState<CollectionItem[]>([])
   const [allArticles, setAllArticles] = useState<ArticleListItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -62,6 +67,8 @@ export default function CollectionsPage() {
   const [slug, setSlug] = useState("")
   const [description, setDescription] = useState("")
   const [coverImage, setCoverImage] = useState("")
+  const [generateCover, setGenerateCover] = useState(false)
+  const [coverGenerating, setCoverGenerating] = useState(false)
 
   const [manageId, setManageId] = useState<string | null>(null)
   const [manageArticles, setManageArticles] = useState<CollectionArticle[]>([])
@@ -78,6 +85,10 @@ export default function CollectionsPage() {
   const [bindBusy, setBindBusy] = useState(false)
   const [pushTarget, setPushTarget] = useState<CollectionItem | null>(null)
   const [pushing, setPushing] = useState(false)
+
+  useEffect(() => {
+    void loadCapabilities()
+  }, [loadCapabilities])
 
   useEffect(() => {
     let cancelled = false
@@ -203,6 +214,7 @@ export default function CollectionsPage() {
     setSlug("")
     setDescription("")
     setCoverImage("")
+    setGenerateCover(false)
     setPushToJuejin(false)
     setError("")
     setEditorOpen(true)
@@ -214,9 +226,35 @@ export default function CollectionsPage() {
     setSlug(c.slug)
     setDescription(c.description ?? "")
     setCoverImage(c.coverImage ?? "")
+    setGenerateCover(false)
     setPushToJuejin(false)
     setError("")
     setEditorOpen(true)
+  }
+
+  // 勾选后由用户显式点击「生成封面」：成功后回填链接，再由用户决定是否保存。
+  async function handleGenerateCover() {
+    if (!generateCover || imageGenConfigured !== true || !name.trim()) return
+    setCoverGenerating(true)
+    setError("")
+    try {
+      const res = await fetch("/api/collections/generate-cover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: name.trim(),
+          description: description.trim() || null,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "生成封面失败")
+      setCoverImage(data.url)
+      setGenerateCover(false)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "生成封面失败")
+    } finally {
+      setCoverGenerating(false)
+    }
   }
 
   async function handleSave() {
@@ -712,6 +750,76 @@ export default function CollectionsPage() {
                   onChange={(e) => setCoverImage(e.target.value)}
                   placeholder="https://..."
                 />
+                {coverImage && (
+                  <div className="mt-2 flex min-w-0 items-center gap-2 text-xs text-[#6B7280]">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- 用户填写的任意外链封面，Next Image 需要额外域名配置 */}
+                    <img
+                      src={coverImage}
+                      alt="合集封面预览"
+                      className="size-9 shrink-0 rounded border border-black/[0.06] object-cover"
+                      onError={(e) => {
+                        e.currentTarget.style.display = "none"
+                      }}
+                    />
+                    <span className="min-w-0 truncate" title={coverImage}>
+                      {coverImage}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  className={`flex items-center gap-2 text-sm ${
+                    imageGenConfigured === true
+                      ? "cursor-pointer text-[#1C1C1E]"
+                      : "cursor-not-allowed text-[#9CA3AF]"
+                  }`}
+                  title={
+                    imageGenConfigured === true
+                      ? "勾选后点击「生成封面」，用合集名称与简介生成并回填上方链接"
+                      : "请先在「个人管理 → 生图模型配置」中配置生图模型"
+                  }
+                >
+                  <input
+                    type="checkbox"
+                    checked={generateCover && imageGenConfigured === true}
+                    onChange={(e) => setGenerateCover(e.target.checked)}
+                    disabled={imageGenConfigured !== true || saving || coverGenerating}
+                    className="size-4 accent-[#E5A83D]"
+                  />
+                  <Sparkles className="size-3.5 shrink-0 text-[#E5A83D]" />
+                  AI 生成封面
+                  {imageGenConfigured !== true && (
+                    <span className="text-xs text-[#B08900]">（需配置生图模型）</span>
+                  )}
+                </label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleGenerateCover}
+                  disabled={
+                    !generateCover ||
+                    imageGenConfigured !== true ||
+                    !name.trim() ||
+                    saving ||
+                    coverGenerating
+                  }
+                  title={!name.trim() ? "先填写合集名称再生成封面" : "生成后回填链接，确认后再保存"}
+                  className="gap-1.5"
+                >
+                  {coverGenerating ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="size-3.5" />
+                  )}
+                  {coverGenerating ? "生成中…" : "生成封面"}
+                </Button>
+                {generateCover && (
+                  <span className="text-xs text-[#6B7280]">
+                    生成后回填上方链接，再点保存
+                  </span>
+                )}
               </div>
               {juejinAvailable && (
                 <label className="flex cursor-pointer items-center gap-2 text-sm text-[#1C1C1E]">

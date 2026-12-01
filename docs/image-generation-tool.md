@@ -16,7 +16,8 @@
 
 - `apps/admin/src/lib/llm/cover-gen.ts`：文本模型读文章内容提炼提示词 → 生图模型出图，支持 OpenAI 兼容 `/images/generations` 与 DashScope 原生接口（同步 multimodal-generation / 异步 text2image 轮询）。
 - `/api/articles/generate-cover`：文章封面生成并落 `uploads`，返回 `/api/uploads/{id}`。
-- 文章生成对话框「同时生成封面」、文章编辑器「AI 生成封面」按钮。
+- `/api/collections/generate-cover`：合集编辑弹窗勾选「AI 生成封面」并点击「生成封面」后，用合集名称与简介按 `collection` 场景提炼提示词，复用同一 cover 槽位生图链路并落 `uploads`；结果回填封面链接，用户确认后再保存。
+- 文章生成对话框「同时生成封面」、文章编辑器「AI 生成封面」按钮、合集编辑弹窗「AI 生成封面」勾选（均以 `imageGenConfigured` 门控）。
 
 ### 1.2 必须先解决的两个问题
 
