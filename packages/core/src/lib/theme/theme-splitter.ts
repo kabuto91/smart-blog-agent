@@ -259,6 +259,10 @@ export function mergeThemePage(
   // 数字），最后一行会露出容器背景，形成一大块空白并把下一区块顶出异常间隔。
   // 这里做确定性兜底：只改这类「不满行」的网格为自适应列数。
   fixIncompleteGridRows(doc)
+  // 动态文章列表用 CSS 多列（columns:Npx）时，浏览器会按容器宽度预留固定列数；
+  // 文章数少于列数会把空列留在右侧、卡片整体偏左（与居中标题错位）。
+  // auto-fill 网格同理会保留空轨道，统一改为 auto-fit。
+  fixDynamicListColumns(doc)
   // 顶部留白统一由 --nav-clearance 承担（仅固定顶部导航时有值），
   // 布局自身已在 body 上提供顶部留白时不再叠加 host 留白（避免双重间距）。
   // 片段根部的冗余包裹（data-page-host / page-content）已由
@@ -323,6 +327,81 @@ function fixIncompleteGridRows(doc: Document): void {
           // repeat(N, minmax(0,1fr)) 保证任何宽度都是整齐的一行，窄屏由主题的 @media 覆盖。
           `${decl[1]}repeat(${itemCount}, minmax(0, 1fr))`
         )}}`
+      }
+    )
+    if (next !== css) style.textContent = next
+  }
+}
+
+/**
+ * 修正动态文章列表的「右侧空列」：CSS 多列布局按容器宽度算出列数，
+ * 实际文章数不足时浏览器会把空列留在右侧，卡片整体偏左；auto-fill 网格
+ * 也会保留空轨道。两者都改成 auto-fit 网格，让现有卡片铺满并整体居中。
+ *
+ * 只处理选择器实际命中 [data-content-type="dynamic-articles"] 的规则，
+ * 不影响静态多列文本/标签云，也不改媒体查询里的响应式规则。
+ */
+function fixDynamicListColumns(doc: Document): void {
+  for (const style of Array.from(doc.querySelectorAll("style"))) {
+    const css = style.textContent ?? ""
+    if (!css.trim()) continue
+
+    const next = css.replace(
+      /([^{}]+)\{([^{}]*)\}/g,
+      (full: string, selectorPart: string, decls: string) => {
+        if (/@(media|supports|container|layer)/i.test(selectorPart)) return full
+        const selector = selectorPart.trim()
+        if (!selector) return full
+
+        let isDynamicList = false
+        try {
+          for (const el of Array.from(doc.querySelectorAll(selector))) {
+            if (
+              el.matches('[data-content-type="dynamic-articles"]') ||
+              el.querySelector('[data-content-type="dynamic-articles"]')
+            ) {
+              isDynamicList = true
+              break
+            }
+          }
+        } catch {
+          return full
+        }
+        if (!isDynamicList) return full
+
+        let out = decls
+        let changed = false
+
+        if (/grid-template-columns\s*:\s*repeat\(\s*auto-fill\s*,/i.test(out)) {
+          out = out.replace(/auto-fill(?=\s*,)/i, "auto-fit")
+          changed = true
+        }
+
+        const columnWidth = /(?:^|;)\s*columns\s*:\s*(\d+(?:\.\d+)?)\s*px\s*(?=;|$)/i.exec(
+          out
+        )
+        if (columnWidth) {
+          const minPx = Math.max(1, Math.round(Number(columnWidth[1])))
+          const gap =
+            /(?:^|;)\s*column-gap\s*:\s*([^;}]+)/i.exec(out)?.[1]?.trim() ?? "22px"
+          out = out
+            .replace(/(?:^|;)\s*columns\s*:\s*[^;}]+/gi, "")
+            .replace(/(?:^|;)\s*column-gap\s*:\s*[^;}]+/gi, "")
+            .replace(/^\s*;+\s*/, "")
+            .replace(/;+\s*$/, "")
+          if (/display\s*:/i.test(out)) {
+            out = out.replace(/display\s*:\s*[^;}]+/i, "display:grid")
+          } else {
+            out = `display:grid;${out}`
+          }
+          if (!/grid-template-columns\s*:/i.test(out)) {
+            out = `grid-template-columns:repeat(auto-fit,minmax(${minPx}px,1fr));${out}`
+          }
+          out = `column-gap:${gap};row-gap:0;align-items:start;${out}`
+          changed = true
+        }
+
+        return changed ? `${selectorPart}{${out}}` : full
       }
     )
     if (next !== css) style.textContent = next

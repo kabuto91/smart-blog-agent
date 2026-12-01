@@ -68,6 +68,7 @@
 - 文章封面入口（编辑器按钮 + 生成对话框勾选）必须用 imageGenConfigured 门控，不能再读 visionConfigured；服务端 /api/articles/generate-cover 同步用 isImageGenConfigured 二次校验
 - 主题生图提示词必须按 enableImageGen 条件注入：未开启时保持「禁止任何图片素材」原规则与原 invoke 路径；开启时才注入 AI 配图规则并绑定 generate_image（整次运行共享 6 张额度，每页最多 2 张）
 - 文章生成同理：未勾选或未配置生图模型时 /api/articles/generate 必须保持原 llm.stream 单次流式；启用时走 runWithTools（3 张预算），SSE 额外下发 tool_call/image 事件驱动对话框进度
+- Dynamic article lists must not keep CSS multi-column (`columns:Npx`) or grid `auto-fill` at render time; mergeThemePage normalizes them to `auto-fit` grid so a partial list never leaves an empty right column under a centered section title
 ## Engineering Conventions
 - content-renderer.ts handles dynamic content replacement by querying data-map attributes
 - theme-splitter.ts validates data-content coverage and triggers LLM revision for missing attributes
@@ -163,3 +164,4 @@
 - cover-gen.test.ts 断言 generateCoverImage 返回值恰好是 {base64, mimeType} 且封面请求体 size=1280x720；重构 provider 层时必须保持这两个契约，新增的 width/height 等字段只能放在通用层元数据里
 - LangChain 1.x 的 @langchain/core/messages 不再导出 concat；合并流式块要用 AIMessageChunk.concat() 实例方法，ToolMessage 构造用单对象字段（含 tool_call_id）形式
 - theme-graph 带检查点的 graph.invoke 测试必须传 { configurable: { thread_id } }，否则 MemorySaver.put 报缺 thread_id；启用工具的路径需要同时提供 invoke（其它节点用）与 bindTools().stream（页面节点用）
+- Next 16 dev 的 .next/dev/server/app-paths-manifest.json 可能只剩部分路由（如 /api/themes/[id]/activate 缺失），对应接口直接返回 Next 404 HTML；诊断时对比清单与源码路由，重启 next dev 后清单重建、切换主题接口恢复 200（2026-12-01 实测）

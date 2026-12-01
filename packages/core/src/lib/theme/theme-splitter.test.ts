@@ -735,3 +735,40 @@ describe("固定列数网格不满行兜底", () => {
     expect(out).toMatch(/\.post-grid\{[^}]*grid-template-columns:repeat\(3, 1fr\)/)
   })
 })
+
+describe("动态文章列表右侧空列兜底", () => {
+  const layout = `<!DOCTYPE html><html><head><style>
+  .post-list{display:block;columns:280px;column-gap:22px;margin-bottom:20px}
+  .post-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:22px}
+  .tag-cloud{columns:180px;column-gap:8px}
+  @media (max-width:720px){ .post-list{columns:1} }
+  </style></head><body><nav>nav</nav><div data-page-host=""></div><footer>f</footer></body></html>`
+
+  it("多列列表转成 auto-fit 网格，auto-fill 网格也改为 auto-fit", () => {
+    const page = `<section class="post-list" data-content-type="dynamic-articles">
+      <article class="post-card">1</article>
+    </section>
+    <section class="post-grid" data-content-type="dynamic-articles">
+      <article class="post-card">2</article>
+    </section>`
+    const out = mergeThemePage(layout, page)
+    expect(out).toMatch(
+      /\.post-list\{[^}]*grid-template-columns:repeat\(auto-fit,minmax\(280px,1fr\)\)/
+    )
+    expect(out).not.toMatch(/\.post-list\{[^}]*;\s*columns:\s*\d/)
+    expect(out).toMatch(
+      /\.post-grid\{[^}]*grid-template-columns:repeat\(auto-fit,minmax\(280px,1fr\)\)/
+    )
+    expect(out).not.toMatch(/repeat\(auto-fill/)
+  })
+
+  it("不影响非文章列表的多列布局和媒体查询", () => {
+    const page = `<section class="post-list" data-content-type="dynamic-articles">
+      <article class="post-card">1</article>
+    </section>
+    <div class="tag-cloud"><span>tag</span></div>`
+    const out = mergeThemePage(layout, page)
+    expect(out).toMatch(/\.tag-cloud\{columns:180px/)
+    expect(out).toMatch(/@media \(max-width:720px\)\{ \.post-list\{columns:1/ )
+  })
+})
