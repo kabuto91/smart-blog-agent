@@ -1,5 +1,5 @@
 import { JSDOM } from "jsdom"
-import type { ContentConfig, DynamicField, NavField, TextField } from "../types/content-config"
+import type { ContentConfig, DynamicField, NavField, TextField, LinkTarget } from "../types/content-config"
 import { FIELD_DEFINITIONS } from "../field-registry"
 import { isBrandElement } from "./content-extractor"
 
@@ -1948,6 +1948,19 @@ function removeListRegion(container: Element): void {
   if (!hasContentChild) parent.remove()
 }
 
+/** 按导航项的 target 设置链接打开方式；默认当前窗口，并清理模板可能残留的 target/rel。 */
+function applyLinkTarget(linkEl: Element, target?: LinkTarget): void {
+  if (target === "_blank") {
+    linkEl.setAttribute("target", "_blank")
+    const rel = (linkEl.getAttribute("rel") ?? "")
+      .split(/\s+/)
+      .filter((token) => token && token !== "noopener" && token !== "noreferrer")
+    linkEl.setAttribute("rel", [...rel, "noopener", "noreferrer"].join(" "))
+  } else {
+    linkEl.removeAttribute("target")
+  }
+}
+
 function renderNavField(doc: Document, key: string, field: NavField): void {
   const navs = doc.querySelectorAll(`[data-content="${key}"]`)
   if (navs.length === 0 || field.items.length === 0) return
@@ -1955,10 +1968,17 @@ function renderNavField(doc: Document, key: string, field: NavField): void {
   const tempDoc = new JSDOM(field.itemTemplate).window.document
   const templateEl = tempDoc.body.firstElementChild
 
-  const renderedItems = (item: { label: string; href: string }): string =>
-    field.itemTemplate
+  const renderedItems = (item: { label: string; href: string; target?: LinkTarget }): string => {
+    const base = field.itemTemplate
       .replace("{href}", item.href)
       .replace("{label}", item.label)
+    // 字符串兜底路径没有 DOM 可操作，用正则同步 target 与 rel，保持与 DOM 路径一致。
+    const withoutTarget = base
+      .replace(/\s+target=(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/\s+rel=(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    if (item.target !== "_blank") return withoutTarget
+    return withoutTarget.replace(/^(\s*<a\b)/i, '$1 target="_blank" rel="noopener noreferrer"')
+  }
 
   for (const nav of navs) {
     const host = findNavListHost(nav)
@@ -1988,6 +2008,7 @@ function renderNavField(doc: Document, key: string, field: NavField): void {
       if (linkEl) {
         if (linkEl.hasAttribute("href")) linkEl.setAttribute("href", item.href)
         else if (linkEl.hasAttribute("data-href")) linkEl.setAttribute("data-href", item.href)
+        applyLinkTarget(linkEl, item.target)
         linkEl.textContent = item.label
       } else {
         clone.textContent = `${item.label}`

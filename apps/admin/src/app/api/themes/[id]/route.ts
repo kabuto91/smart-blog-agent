@@ -7,6 +7,7 @@ import {
   ThemePageInput,
 } from "@smart-blog/core/lib/theme/theme"
 import { ensureLayoutContract } from "@smart-blog/core/lib/theme/theme-splitter"
+import { isBuiltinTheme } from "@/lib/theme/preset-installer"
 
 export const runtime = "nodejs"
 
@@ -33,6 +34,13 @@ export async function DELETE(
 ) {
   try {
     const { id } = await params
+    // 内置预设主题随产品发布，不允许删除（避免删掉后列表自动重装造成重复行/配置丢失）
+    if (await isBuiltinTheme(id)) {
+      return Response.json(
+        { error: "内置预设主题不可删除，可编辑或切换为其它主题" },
+        { status: 403 }
+      )
+    }
     await deleteTheme(id)
     return new Response(null, { status: 204 })
   } catch (error) {

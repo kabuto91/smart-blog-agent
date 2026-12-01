@@ -1,0 +1,89 @@
+<article data-content="article-body" data-content-type="article-body">
+  <div class="article-head">
+    <div class="wrap">
+      <div class="crumbs anim-fade">
+        <a href="/blog" data-map="link">首页</a>
+        <span class="sep">/</span>
+        <a href="/blog/archive">归档</a>
+        <span class="sep">/</span>
+        <span data-content="crumb-category" data-content-type="text">设备维护</span>
+      </div>
+      <div class="hero-grid">
+        <div>
+          <div class="hero-kicker anim-rise d-1" data-content="article-kicker" data-content-type="text">FIELD LOG 014 · 设备维护 / 工控实录</div>
+          <h2 data-map="title" class="post-title anim-rise d-2">伺服电机热管理实战手册</h2>
+          <div class="article-excerpt anim-rise d-3" data-content="article-lead" data-content-type="text">从温升曲线到散热方案，一套可落地、可复用的伺服电机热管理方法，写给一线产线维护工程师。</div>
+          <div class="meta-row anim-rise d-4">
+            <span data-map="date" class="m">2024-11-08</span>
+            <span data-map="category" class="m">设备维护</span>
+          </div>
+        </div>
+        <div class="spec-box anim-rise d-4">
+          <div class="spec-row"><span>DOC NO.</span><b data-content="doc-no" data-content-type="text">2024-1108</b></div>
+          <div class="spec-row"><span>REV</span><b class="hot" data-content="rev" data-content-type="text">03</b></div>
+          <div class="spec-row"><span>READ</span><b data-content="read-time" data-content-type="text">约 8 分钟</b></div>
+          <div class="spec-row"><span>STATUS</span><b class="hot"><span class="led"></span><span data-content="doc-status" data-content-type="text">已验证</span></b></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="layout wrap">
+      <div class="page-content">
+        <div data-map="body" class="prose">
+          <p>产线上的伺服电机，多数时候不是"烧"坏的，而是"热"坏的。连续高负载让绕组温度一路爬升，绝缘老化、扭矩衰减、报警频发——这些问题往往在温度越过某个阈值后才集中爆发。</p>
+          <p>本文以一台 130 型高扭矩伺服电机为例，把热管理拆成三个可执行的步骤：先测准温升曲线，再定位真正的热源，最后按预算选散热方案。</p>
+          <h3>01 / 把温升曲线测准</h3>
+          <p>很多维护工程师习惯用红外枪"点一下"就下结论，但外壳温度与绕组温度之间存在明显滞后。更可靠的做法是：</p>
+          <ul>
+            <li>额定负载下连续运行，每 15 分钟记录一次绕组温度；</li>
+            <li>同步记录环境温度、风扇转速与母线电压；</li>
+            <li>绘制温升-时间曲线，找到稳定平台值作为基准。</li>
+          </ul>
+          <h3>02 / 定位真正的热源</h3>
+          <p>热不一定来自电机本身。制动器频繁动作、编码器接线发热、甚至驱动器散热风道被油污堵塞，都会让电机"背锅"。用热成像仪沿轴向扫一遍，往往能直接找到真正发红的部位。</p>
+          <blockquote>经验法则：外壳温度高出环境温度 40℃ 以内属于正常区间，超过 55℃ 就该列入重点观察，并排查风道与负载。</blockquote>
+          <h3>03 / 按预算选散热方案</h3>
+          <p>从低成本到高投入，常见方案依次是：清理风道、加装独立风扇、风冷散热器、水冷套。选择顺序应该是——先看温升裕量，再看安装空间，最后才是预算。</p>
+          <p>热管理不是"越冷越好"，而是"刚刚好"。把温度稳定在安全区间，电机寿命与产线节拍才能一起稳住。</p>
+        </div>
+
+        <div class="hazard-thin" aria-hidden="true"></div>
+
+        <div class="section-head">
+          <div class="section-kicker" data-content="tags-label" data-content-type="text">标签 / TAGS</div>
+          <span class="section-note" data-content="tag-count" data-content-type="text">共 4 项</span>
+        </div>
+        <div class="tag-cloud" data-content="article-tags" data-content-type="dynamic-tags" data-content-scope="article">
+          <a class="tag-chip" data-map="link" href="#"><span data-map="name">伺服驱动</span></a>
+        </div>
+      </div>
+
+      <div class="sidebar">
+        <div class="side-panel">
+          <div class="side-head">
+            <span data-content="author-panel-label" data-content-type="text">作者档案</span>
+            <b data-content="author-panel-tag" data-content-type="text">AUTHOR</b>
+          </div>
+          <div class="side-body">
+            <div class="author-card container">
+              <img class="avatar" data-content="author-avatar" data-content-type="text" src="" alt="作者头像" style="overflow: hidden; object-fit: cover; display: block;">
+              <div>
+                <div class="author-name" data-content="author-name" data-content-type="text">陈维工</div>
+                <div class="author-role" data-content="author-role" data-content-type="text">设备维护 · 工控</div>
+              </div>
+            </div>
+            <p class="author-bio" data-content="author-bio" data-content-type="text">十年产线设备维护经验，专注伺服驱动与热管理。相信数据比直觉更可靠，也相信好的维护方案应该写得下来、传得下去。</p>
+          </div>
+        </div>
+
+        <div class="spec-box">
+          <div class="spec-row"><span>FOCUS</span><b data-content="author-focus" data-content-type="text">热管理 / PLC</b></div>
+          <div class="spec-row"><span>TENURE</span><b class="hot" data-content="author-years" data-content-type="text">10 年</b></div>
+          <div class="spec-row"><span>STATUS</span><b class="hot"><span class="led"></span><span data-content="author-status" data-content-type="text">在线</span></b></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</article>

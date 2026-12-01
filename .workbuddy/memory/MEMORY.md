@@ -4,6 +4,10 @@
 > **用法（所有 agent 通用）**：先读本索引定位日期与主题，再按需读对应 `YYYY-MM-DD.md` 日志全文。不要无差别加载全部日志。
 > **写入约定**：日志 `YYYY-MM-DD.md` 按日追加（append-only，不改写历史）；每条新日志在本索引对应日期下补一行「主题 → 一句话结论」。待提炼为共享记忆的行在日志中行尾加 `#share`，由 `scripts/sync-shared-memory.ps1` 汇总候选清单，人工确认后才写入根 MEMORY.md。
 
+## 2026-12-02
+- 预设主题方案评审 + S1~S5 实施 + 坏数据修复 → 3 主题 HTML 源内置、安装走 createThemeFromPayload 同源入库；关键坑：load.ts 动态 new URL 被 Turbopack 静态分析成单一资源，三页全变 detail，mock 测试漏检，改 node:path + cwd 探测后真实 build 验证通过
+- 交互调整：预设主题取消单独安装区 → 列表加载时自动就位、标记「内置」、UI+接口双重禁止删除；core 218/admin 204 全绿，真实 DB 验证 403 守卫
+
 ## 2026-12-01
 - README 按最新内容重写（初始化 7 步 + 禁用 migrate dev + 腾讯云/Vercel 双部署 + 生图工具链）→ db:migrate 脚本同步改 deploy
 - 跨工具共享扩展：.workbuddy/memory 纳入共享配置（方案 A）→ 日志索引 + AGENTS.md 共享上下文协议 + sync-shared-memory.ps1，MEMORY ↔ Trae 漂移拉齐
@@ -15,6 +19,7 @@
 - 修复归档页分类/标签胶囊被强制居中 → theme-safety 不再拍板对齐，改脚本跟随标题；三层一致，存量主题重部署即生效
 - 修复内容配置保存成功但前台没更新 → 孤儿字段（配置有 key 但 HTML 无 data-content 节点）标"未使用"并禁用；保存失败不再静默
 - 页脚硬编码文字改 data-content + 生成侧防复发 → 骨架节点写回 extractContentConfig 的 htmlTemplate(fragment)；存量主题三处页脚已迁移
+- 导航链接新增当前窗口/新窗口选项 → NavItem.target 贯穿类型/提取/渲染/后台下拉，默认当前窗口
 
 ## 2026-11-30
 - 文章编辑器布局改造（顶部折叠设置浮层 + 源码/预览 1:1 + 标签下拉 createPortal）→ 修复裁切/溢出，验证通过

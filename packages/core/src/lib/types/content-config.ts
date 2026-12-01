@@ -24,9 +24,14 @@ export interface DynamicField {
   items?: CustomListItem[]
 }
 
+/** 链接打开方式：缺省或 "_self" 为当前窗口；"_blank" 为新窗口。 */
+export type LinkTarget = "_self" | "_blank"
+
 export interface NavItem {
   label: string
   href: string
+  /** 打开方式，默认当前窗口。缺省兼容存量配置。 */
+  target?: LinkTarget
 }
 
 export interface NavField {

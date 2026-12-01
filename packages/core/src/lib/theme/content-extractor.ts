@@ -1,5 +1,5 @@
 import { JSDOM } from "jsdom"
-import type { ContentConfig, TextField, DynamicField, NavField, CustomListItem } from "../types/content-config"
+import type { ContentConfig, TextField, DynamicField, NavField, CustomListItem, LinkTarget } from "../types/content-config"
 import { FIELD_DEFINITIONS, GLOBAL_FIELDS } from "../field-registry"
 
 const KNOWN_DYNAMIC_TYPES = new Set([
@@ -710,7 +710,7 @@ function extractNavField(el: Element, key: string): NavField {
   const itemEls = listHost ? collectNavItemElements(listHost) : null
 
   const itemSource = itemEls && itemEls.length > 0 ? itemEls : collectNavItemElements(el)
-  const collected: { label: string; href: string; itemEl: Element }[] = []
+  const collected: { label: string; href: string; target?: LinkTarget; itemEl: Element }[] = []
 
   for (const itemEl of itemSource) {
     const linkEl = resolveNavLink(itemEl)
@@ -718,7 +718,8 @@ function extractNavField(el: Element, key: string): NavField {
     const label = linkEl.textContent?.trim() ?? ""
     if (!label && !linkEl.getAttribute("href")) continue
     const href = linkEl.getAttribute("href") ?? linkEl.getAttribute("data-href") ?? ""
-    collected.push({ label, href, itemEl })
+    const target = linkEl.getAttribute("target") === "_blank" ? "_blank" : undefined
+    collected.push({ label, href, target, itemEl })
   }
 
   // 过滤掉硬编码的数据驱动链接（分类/标签/具体文章）。
@@ -727,7 +728,11 @@ function extractNavField(el: Element, key: string): NavField {
   const coreItems = collected.filter((c) => !isDataDrivenNavHref(c.href))
   const kept = coreItems.length > 0 ? coreItems : collected
 
-  const items = kept.map((c) => ({ label: c.label, href: c.href }))
+  const items = kept.map((c) => ({
+    label: c.label,
+    href: c.href,
+    ...(c.target ? { target: c.target } : {}),
+  }))
   // 模板取自第一个保留项，保证克隆结构与实际渲染的项一致
   const itemTemplate = kept.length > 0 ? buildNavTemplate(kept[0].itemEl) : ""
 
@@ -786,6 +791,10 @@ function buildNavTemplate(itemEl: Element): string {
   })() as Element
   if (linkClone.hasAttribute("href")) linkClone.setAttribute("href", "{href}")
   else if (linkClone.hasAttribute("data-href")) linkClone.setAttribute("data-href", "{href}")
+  // target 由每个 nav item 的 target 字段数据驱动，不能固化在共享模板里，
+  // 否则第一个链接是 _blank 会让整组导航都在新窗口打开。
+  linkClone.removeAttribute("target")
+  linkClone.removeAttribute("rel")
   linkClone.textContent = "{label}"
   if (clone.matches("a[href], [data-href]")) {
     const li = clone.ownerDocument.createElement("li")

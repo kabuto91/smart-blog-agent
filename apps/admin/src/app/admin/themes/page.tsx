@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { ThemeGenerateDialog } from "@/components/admin/theme-generate-dialog"
 import { ContentEditorDialog } from "@/components/admin/content-editor-dialog"
 import { HtmlEditorDialog } from "@/components/admin/html-editor-dialog"
-import { Plus, Palette, Trash2, Eye, Settings, CheckCircle2, ExternalLink, Loader2, Code, LayoutTemplate } from "lucide-react"
+import { Plus, Palette, Trash2, Eye, Settings, CheckCircle2, ExternalLink, Loader2, Code, LayoutTemplate, Lock } from "lucide-react"
 import type { ContentConfig } from "@smart-blog/core/lib/types/content-config"
 import { injectPageIntoLayout } from "@smart-blog/core/lib/theme/layout-inject"
 
@@ -24,6 +24,8 @@ interface Theme {
   layoutHtml: string
   contentConfig: ContentConfig | null
   isActive: boolean
+  /** 内置预设主题：可编辑/激活，但不可删除 */
+  isBuiltin?: boolean
   createdAt: string
   pages: ThemePage[]
 }
@@ -49,7 +51,7 @@ export default function ThemesPage() {
     fetch("/api/themes")
       .then((res) => res.json())
       .then((data) => {
-        setThemes(data)
+        setThemes(Array.isArray(data) ? data : [])
         setLoading(false)
       })
       .catch(() => setLoading(false))
@@ -347,6 +349,15 @@ export default function ThemesPage() {
                     <div>
                       <p className="text-sm font-medium text-[#1C1C1E]">
                         {theme.name}
+                        {theme.isBuiltin && (
+                          <span
+                            title="内置预设主题，不可删除（可编辑、可激活）"
+                            className="ml-2 inline-flex items-center gap-0.5 rounded-full bg-[#E5A83D]/10 px-1.5 py-0.5 align-middle text-[10px] font-medium text-[#8a6d1f]"
+                          >
+                            <Lock className="size-2.5" />
+                            内置
+                          </span>
+                        )}
                       </p>
                       <p className="mt-0.5 text-xs text-[#6B7280]">
                         {theme.createdAt
@@ -365,7 +376,7 @@ export default function ThemesPage() {
                           <CheckCircle2 className="size-3.5" />
                         </Button>
                       )}
-                      {!theme.isActive && (
+                      {!theme.isActive && !theme.isBuiltin && (
                         <Button
                           variant="ghost"
                           size="icon-sm"

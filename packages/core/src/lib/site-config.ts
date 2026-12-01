@@ -61,19 +61,28 @@ export async function getSiteConfig(): Promise<Record<string, string>> {
   return (await getSiteConfigBundle()).config
 }
 
+/**
+ * 保存可编辑站点字段。只覆盖 EDITABLE_KEYS 范围内的键，
+ * 其余键（featuredArticleIds / userProfile / juejinToken / installedPresets 等
+ * 由各自 save* 函数管理的元数据）原样保留——否则保存一次站点设置就会把它们清空。
+ */
 export async function updateSiteConfig(
   config: Record<string, string>
 ): Promise<void> {
-  const filtered: Record<string, string> = {}
+  let merged: Record<string, unknown> = {}
+  try {
+    const row = await prisma.siteConfig.findUnique({ where: { id: 1 } })
+    if (row?.config) merged = JSON.parse(row.config) as Record<string, unknown>
+  } catch {
+    // table may not exist yet
+  }
   for (const key of EDITABLE_KEYS) {
-    if (config[key] !== undefined) {
-      filtered[key] = config[key]
-    }
+    if (config[key] !== undefined) merged[key] = config[key]
   }
   await prisma.siteConfig.upsert({
     where: { id: 1 },
-    create: { id: 1, config: JSON.stringify(filtered) },
-    update: { config: JSON.stringify(filtered) },
+    create: { id: 1, config: JSON.stringify(merged) },
+    update: { config: JSON.stringify(merged) },
   })
 }
 
@@ -99,6 +108,60 @@ export async function saveFeaturedArticleIds(ids: string[]): Promise<void> {
   const row = await prisma.siteConfig.findUnique({ where: { id: 1 } })
   const current = row?.config ? (JSON.parse(row.config) as Record<string, unknown>) : {}
   current[FEATURED_ARTICLES_KEY] = [...new Set(ids)]
+  await prisma.siteConfig.upsert({
+    where: { id: 1 },
+    create: { id: 1, config: JSON.stringify(current) },
+    update: { config: JSON.stringify(current) },
+  })
+}
+
+/**
+ * site_config.config 中已安装预设主题的映射（presetId → themeId）。
+ * 存 themeId 而非布尔：删除主题后 GET 时查不到该 id，角标自动失效。
+ * 刻意不进 EDITABLE_KEYS，避免污染站点设置文本表单。
+ */
+export const INSTALLED_PRESETS_KEY = "installedPresets"
+
+export type InstalledPresets = Record<string, string>
+
+/** 读取已安装预设主题映射（presetId → themeId）。 */
+export async function getInstalledPresets(): Promise<InstalledPresets> {
+  try {
+    const row = await prisma.siteConfig.findUnique({ where: { id: 1 } })
+    const raw = row?.config
+      ? (JSON.parse(row.config)[INSTALLED_PRESETS_KEY] as unknown)
+      : undefined
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const result: InstalledPresets = {}
+      for (const [k, v] of Object.entries(raw)) {
+        if (typeof v === "string") result[k] = v
+      }
+      return result
+    }
+  } catch {
+    // table may not exist yet
+  }
+  return {}
+}
+
+/** 记录一个预设主题已安装（合并写入，不影响其它字段）。 */
+export async function saveInstalledPreset(
+  presetId: string,
+  themeId: string
+): Promise<void> {
+  const row = await prisma.siteConfig.findUnique({ where: { id: 1 } })
+  const current = row?.config
+    ? (JSON.parse(row.config) as Record<string, unknown>)
+    : {}
+  const presets = current[INSTALLED_PRESETS_KEY]
+  const mapping: InstalledPresets =
+    presets && typeof presets === "object" && !Array.isArray(presets)
+      ? Object.fromEntries(
+          Object.entries(presets).filter(([, v]) => typeof v === "string")
+        )
+      : {}
+  mapping[presetId] = themeId
+  current[INSTALLED_PRESETS_KEY] = mapping
   await prisma.siteConfig.upsert({
     where: { id: 1 },
     create: { id: 1, config: JSON.stringify(current) },

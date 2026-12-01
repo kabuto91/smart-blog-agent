@@ -333,6 +333,48 @@ describe("renderContent nav 结构保留", () => {
   })
 })
 
+describe("renderContent nav 链接打开方式", () => {
+  const layout = `<nav class="main-nav" data-content="main-nav" data-content-type="nav-list">
+  <div class="nav-inner">
+    <ul class="nav-links"><li><a href="/">占位</a></li></ul>
+  </div>
+</nav>`
+
+  it("target=_blank 的项在新窗口打开并带 noopener noreferrer", () => {
+    const config: ContentConfig = {
+      "main-nav": {
+        type: "nav-list",
+        label: "main-nav",
+        items: [
+          { label: "首页", href: "/blog", target: "_self" },
+          { label: "外链", href: "https://example.com", target: "_blank" },
+        ],
+        itemTemplate: '<li><a href="{href}">{label}</a></li>',
+      },
+    }
+    const out = renderContent(layout, config, undefined, undefined, { pageSpecific: true })
+    expect(out).toContain('<li><a href="/blog">首页</a></li>')
+    expect(out).toContain(
+      '<li><a href="https://example.com" target="_blank" rel="noopener noreferrer">外链</a></li>'
+    )
+  })
+
+  it("缺省 target 的存量项保持当前窗口，不残留 target", () => {
+    const config: ContentConfig = {
+      "main-nav": {
+        type: "nav-list",
+        label: "main-nav",
+        items: [{ label: "首页", href: "/blog" }],
+        // 存量模板里可能固化了 target，渲染时必须按 item 清掉
+        itemTemplate: '<li><a href="{href}" target="_blank">{label}</a></li>',
+      },
+    }
+    const out = renderContent(layout, config, undefined, undefined, { pageSpecific: true })
+    expect(out).toContain('<li><a href="/blog">首页</a></li>')
+    expect(out).not.toContain('href="/blog" target="_blank"')
+  })
+})
+
 describe("renderContent author-avatar", () => {
   const AVATAR_URL = "/api/uploads/abc"
 

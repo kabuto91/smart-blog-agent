@@ -26,6 +26,25 @@ const NAV_HTML = `<!DOCTYPE html>
 </body>
 </html>`
 
+describe("导航链接 target 提取", () => {
+  it("提取 target=_blank 到 nav item，默认项不带 target", () => {
+    const html = `<!DOCTYPE html><html><body>
+      <nav data-content="main-nav" data-content-type="nav-list">
+        <ul class="nav-links">
+          <li><a href="/blog">本站</a></li>
+          <li><a href="https://example.com" target="_blank" rel="noopener">外链</a></li>
+        </ul>
+      </nav>
+    </body></html>`
+    const { contentConfig } = extractContentConfig(html)
+    const nav = contentConfig["main-nav"] as NavField
+    expect(nav.items[0].target).toBeUndefined()
+    expect(nav.items[1].target).toBe("_blank")
+    // 共享模板不能固化 target，否则整组导航都变新窗口
+    expect(nav.itemTemplate).not.toContain("target=")
+  })
+})
+
 describe("导航中的硬编码分类/标签/文章链接", () => {
   const NAV_WITH_FAKE_TAXONOMY = `<!DOCTYPE html>
 <html><body>

@@ -551,13 +551,25 @@ export function ContentEditorDialog({
                               <Trash2 className="size-3.5" />
                             </Button>
                           </div>
-                          <div className="pl-6">
-                            <UrlCombobox
-                              value={item.href}
-                              onChange={(v) => updateNavItem(key, idx, "href", v)}
-                              options={urlOptions}
-                              onPageGenerated={loadUrlOptions}
-                            />
+                          <div className="flex items-center gap-2 pl-6">
+                            <div className="min-w-0 flex-1">
+                              <UrlCombobox
+                                value={item.href}
+                                onChange={(v) => updateNavItem(key, idx, "href", v)}
+                                options={urlOptions}
+                                onPageGenerated={loadUrlOptions}
+                              />
+                            </div>
+                            <select
+                              value={item.target ?? "_self"}
+                              onChange={(e) => updateNavItem(key, idx, "target", e.target.value)}
+                              title="链接打开方式"
+                              aria-label="链接打开方式"
+                              className="w-[84px] shrink-0 rounded-md border border-black/[0.06] bg-white px-2 py-1.5 text-xs text-[#1C1C1E] outline-none focus:border-[#E5A83D]/40"
+                            >
+                              <option value="_self">当前窗口</option>
+                              <option value="_blank">新窗口</option>
+                            </select>
                           </div>
                         </div>
                       ))}
