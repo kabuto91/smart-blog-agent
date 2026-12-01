@@ -69,18 +69,58 @@ export const THEME_SAFETY_CSS = `/* === theme-safety: 溢出安全兜底，勿�
    上方卡片），视觉上挤成一团。全部 :where() 特异性 0，主题自己的间距规则优先。 */
 :where([data-page-host] .crumbs) { margin-bottom: 12px; }
 :where([data-page-host] .stat-strip) { margin-top: 24px; }
-/* 标签/分类胶囊列表：LLM 常只写 flex-wrap 不写 justify-content，
-   标签不足一行时全部靠左、与居中的区块标题错位；详情页正文标签
-   （data-content="article-tags"）保持原样，不强制居中。 */
+/* 标签/分类胶囊列表：只兜底下方装饰线间距，不强制对齐。
+   对齐方式由 data-theme-taxonomy-align 运行时脚本读取同区块标题的
+   computed text-align 后决定（居中标题→胶囊居中，左对齐标题→胶囊左对齐），
+   避免无条件 center 把左对齐筛选区（如归档页双栏分类/标签）的胶囊推到中间。
+   详情页正文标签（data-content="article-tags"）不参与。 */
 :where([data-page-host] [data-content-type="dynamic-tags"]:not([data-content="article-tags"]),
   [data-page-host] [data-content-type="dynamic-categories"]) {
-  justify-content: center;
-  text-align: center;
   /* 下方常紧跟 .ornament 装饰线；骨架只给 section-head 里的线留了 margin，
      这里的线 margin 为 0，会贴到胶囊上甚至视觉重叠。 */
   margin-bottom: 18px;
 }
 /* === /theme-safety === */`
+
+/**
+ * 胶囊对齐脚本：让标签/分类胶囊的对齐方式跟随同区块标题，而不是一律居中。
+ *
+ * 背景：早期兜底无条件注入 justify-content:center 修好了「居中标题 + 胶囊靠左」
+ * 的错位，却让「左对齐标题 + 胶囊」的筛选区（归档页双栏分类/标签）被推到中间，
+ * 与左对齐标题明显错位。对齐是设计意图，不应由兜底层拍板。
+ *
+ * 做法：遍历每个非 article-tags 的胶囊容器，向上找最近的标题（h1-h6 /
+ * [data-content-type="text"]），读其 computed text-align：
+ *   center → justify-content:center；right/end → flex-end；其余 → flex-start。
+ * 用 inline style 写入（脚本在 body 末尾、合并正文后执行），特异性高于骨架 CSS，
+ * 因此能覆盖 LLM 误写的固定 center。注意移除旧的 inline 值以便响应式重算。
+ */
+const TAXONOMY_ALIGN_SCRIPT = `(function(){
+var sel='[data-page-host] [data-content-type="dynamic-tags"]:not([data-content="article-tags"]),[data-page-host] [data-content-type="dynamic-categories"]';
+var apply=function(){
+  var clouds=document.querySelectorAll(sel);
+  for(var i=0;i<clouds.length;i++){
+    var cloud=clouds[i];
+    var scope=cloud.parentElement;
+    var title=null;
+    for(var d=0;d<3&&scope&&!title;d++){
+      var heads=scope.querySelectorAll('h1,h2,h3,h4,h5,h6,[data-content-type="text"]');
+      for(var j=0;j<heads.length;j++){
+        var h=heads[j];
+        if(h!==cloud&&!h.contains(cloud)){title=h;break;}
+      }
+      scope=scope.parentElement;
+    }
+    var align=title?window.getComputedStyle(title).textAlign:'';
+    var justify=align==='center'?'center':(align==='right'||align==='end')?'flex-end':'flex-start';
+    var textAlign=align==='center'?'center':(align==='right'||align==='end')?'right':'left';
+    cloud.style.justifyContent=justify;
+    cloud.style.textAlign=textAlign;
+  }
+};
+if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',apply);}else{apply();}
+window.addEventListener('resize',apply);
+})();`
 
 /**
  * 针对「限宽容器没写居中」的存量主题补丁。
@@ -220,6 +260,17 @@ export function ensureLayoutContract(layoutHtml: string): string {
   script.setAttribute("data-theme-nav-measure", "")
   script.textContent = `(function(){var sync=function(){var els=document.querySelectorAll('nav[data-content="main-nav"], nav, header');var h=0;for(var i=0;i<els.length;i++){var el=els[i];if(window.getComputedStyle(el).position!=='fixed'){continue;}var r=el.getBoundingClientRect();if(!(r.height>0&&r.width>0)){continue;}var vh=window.innerHeight||r.height;var vw=window.innerWidth||r.width;if(r.height>=vh*0.5){continue;}if(r.top>8){continue;}if(r.width<=r.height*1.5){continue;}if(!(r.width>=vw*0.7||r.left>0)){continue;}h=r.height;break;}var root=document.documentElement;if(h>0){root.style.setProperty('${NAV_CLEARANCE_VAR}',h+'px');}else{root.style.removeProperty('${NAV_CLEARANCE_VAR}');}};if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',sync);}else{sync();}window.addEventListener('resize',sync);})();`
   body.appendChild(script)
+
+  // 4b. 胶囊对齐脚本（版本化重注入）：让胶囊跟随同区块标题对齐，见上方说明。
+  for (const el of Array.from(
+    body.querySelectorAll("script[data-theme-taxonomy-align]")
+  )) {
+    el.remove()
+  }
+  const alignScript = doc.createElement("script")
+  alignScript.setAttribute("data-theme-taxonomy-align", "")
+  alignScript.textContent = TAXONOMY_ALIGN_SCRIPT
+  body.appendChild(alignScript)
 
   // 5. 移除导航/页脚里硬编码的分类/标签/具体文章链接
   //    （LLM 常把导航拆成多组链接，只有第一组受配置管理，其余组是编造 slug 的

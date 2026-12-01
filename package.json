@@ -6,7 +6,7 @@
   "scripts": {
     "postinstall": "prisma generate",
     "db:generate": "prisma generate",
-    "db:migrate": "prisma migrate dev",
+    "db:migrate": "prisma migrate deploy",
     "db:push": "prisma db push",
     "dev:admin": "pnpm --filter @smart-blog/admin dev",
     "dev:web": "pnpm --filter @smart-blog/web dev",

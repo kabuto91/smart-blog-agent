@@ -216,7 +216,7 @@ const DYNAMIC_TAG_RULE = `- 标签云/标签列表区域用 <div data-content="t
 - 若详情页侧栏另有「标签云」，它用全站热门标签，请显式标注 data-content-scope="site"（不标注时按位置自动判断，侧栏里的会自动视为全站标签）；
 - 若设计了分类列表区域，用 data-content-type="dynamic-categories" 同理标记（模板内 data-map="name" 标记分类名）。
 - 请勿用静态链接硬编码标签/分类列表——运行时会用后台维护的真实标签/分类自动替换（即便列表内同时混有标签与分类链接、或仅为分类链接，也会被替换）；
-- 标签云/分类胶囊容器必须同时写 'display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-bottom:18px'。只写 flex-wrap 会让标签靠左、与居中标题错位；下方若紧跟 '.ornament' 等装饰线，必须靠容器 margin-bottom 留出 ≥16px 间距，不能只给 '.section-head .ornament' 写 margin-top（标签下方的那条线不在 section-head 里）。`
+- 标签云/分类胶囊容器必须同时写 'display:flex; flex-wrap:wrap; gap:8px; margin-bottom:18px'；**justify-content 必须与该区块标题的对齐方式一致**：标题居中（text-align:center）才写 justify-content:center，标题左对齐（含侧栏/筛选区、双栏小标题）就写 justify-content:flex-start 或干脆不写。禁止给左对齐标题的胶囊强写 center（会被推到中间、与标题明显错位）；下方若紧跟 '.ornament' 等装饰线，必须靠容器 margin-bottom 留出 ≥16px 间距，不能只给 '.section-head .ornament' 写 margin-top（标签下方的那条线不在 section-head 里）。`
 
 /** 动态内容识别规则：统一指导 LLM 判断区块属于动态列表还是静态文本。 */
 const DYNAMIC_CONTENT_RULE = `【动态内容识别规则】生成页面时，先判断每个区块属于「动态列表」还是「静态文本」：
@@ -255,6 +255,8 @@ export const SKELETON_SYSTEM_PROMPT = `你是一个专业的博客主题设计�
    - 导航品牌区的**站名必须标记为** <span data-content="blog-title" data-content-type="text">站名</span>（副标题同理用 data-content="blog-subtitle"），否则后台配置的站名无法生效；**不要**写成 {blog-title} 这类花括号占位符。
    - 若导航固定于视口顶部（position:fixed 或 sticky），必须把 :root 中的 --nav-h 定义为导航真实高度。
 3. 页脚 <footer>：含链接列表（可选 data-content="footer-nav" data-content-type="nav-list"）
+   - **页脚内每一处说明文字/标语/版权文字都必须标记** data-content + data-content-type="text"，key 用语义化英文命名（如 footer-note、footer-tagline、footer-mark、copyright）；禁止写成无标记的 <p>标语</p>——那样后台内容配置里改了也不会在前台生效。
+   - 已有语义化 class 的元素优先用同名 key（如 <p class="footer-mark" data-content="footer-mark" data-content-type="text">），便于配置与样式一一对应。
 4. body 中【必须】包含一个正文占位节点，且仅此一个：
    <div data-page-host=""></div>
    后续三个页面的正文会被依次填入这里。除该占位节点外，骨架不要包含其它正文内容。
@@ -275,7 +277,7 @@ ${IMAGE_RULE}
 
 【内容标记规则】
 - 导航/页脚等链接列表用 data-content + data-content-type="nav-list" 标记。
-- 静态文本（标题、页脚文字）建议用 data-content + data-content-type="text" 标记。
+- 静态文本（标题、段落、页脚文字、统计数字）**必须**用 data-content + data-content-type="text" 标记，禁止把可见文字直接写死在标签里；key 用语义化英文命名。未标记的文字不会进入后台内容配置，用户改不了也看不到变化。
 常用字段命名参考：
 ${FIELD_REFERENCE}
 

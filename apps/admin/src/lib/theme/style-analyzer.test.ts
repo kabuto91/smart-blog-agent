@@ -572,20 +572,28 @@ body { background:var(--bg); color:var(--main); font-family:Georgia,serif; trans
     ).toBe(false)
   })
 
-  it("标签云缺居中/间距给 warn，写对则无", () => {
+  it("标签云缺对齐声明/间距给 warn，写对则无", () => {
     const page = `<div class="tag-cloud" data-content="tag-cloud" data-content-type="dynamic-tags"><a href="#" data-map="link"><span data-map="name">标签</span></a></div>`
     const bad = analyzeSkeletonStyles(masonrySkeleton(), { home: page })
     expect(
-      bad.warnings.some((w) => w.includes("标签云/分类云缺少 justify-content"))
+      bad.warnings.some((w) => w.includes("标签云/分类云未声明对齐"))
     ).toBe(true)
     expect(
       bad.warnings.some((w) => w.includes("标签云/分类云缺少 margin-bottom"))
     ).toBe(true)
 
-    const goodCss = `${MASONRY_CSS}\n.tag-cloud{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-bottom:18px}`
-    const good = analyzeSkeletonStyles(masonrySkeleton(goodCss), { home: page })
+    // 居中标题 → justify-content:center 写对
+    const centerCss = `${MASONRY_CSS}\n.tag-cloud{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-bottom:18px}`
+    const centered = analyzeSkeletonStyles(masonrySkeleton(centerCss), { home: page })
     expect(
-      good.warnings.some((w) => w.includes("标签云/分类云"))
+      centered.warnings.some((w) => w.includes("标签云/分类云"))
+    ).toBe(false)
+
+    // 左对齐标题 → flex-start 也是合法设计，不再强制 center 误报
+    const leftCss = `${MASONRY_CSS}\n.tag-cloud{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:8px;margin-bottom:18px}`
+    const left = analyzeSkeletonStyles(masonrySkeleton(leftCss), { home: page })
+    expect(
+      left.warnings.some((w) => w.includes("标签云/分类云未声明对齐"))
     ).toBe(false)
   })
 })

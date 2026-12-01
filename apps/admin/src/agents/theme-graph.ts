@@ -379,12 +379,18 @@ function makeSkeletonNode(ctx: NodeContext) {
     )
     const html = extractHtmlFromContent(messageText(response))
     if (!html) throw new Error("骨架生成失败：未能提取 HTML")
-    const layoutHtml = ensureAvatarOverflow(ensureLayoutContract(html))
-    const layoutConfigJson = JSON.stringify(
-      extractContentConfig(layoutHtml, state.siteConfig).contentConfig
-    )
+    const contracted = ensureAvatarOverflow(ensureLayoutContract(html))
+    // 必须写回 extractContentConfig 补过 data-content 标记的 htmlTemplate：
+    // 只取 contentConfig 会留下「配置有 key、HTML 无节点」的孤儿字段（页脚文字
+    // 写死时尤其常见），后台改了也永远不显示。fragment 选项避免套 <html> 外壳。
+    const extracted = extractContentConfig(contracted, state.siteConfig, {
+      fragment: true,
+    })
     ctx.emitter?.stage("skeleton", "生成主题骨架", "done")
-    return { layoutHtml, contentConfig: layoutConfigJson }
+    return {
+      layoutHtml: extracted.htmlTemplate,
+      contentConfig: JSON.stringify(extracted.contentConfig),
+    }
   }
 }
 

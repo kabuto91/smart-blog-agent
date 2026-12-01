@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useCallback, useEffect, useRef } from "react"
+import { useState, useCallback, useEffect, useRef, useMemo } from "react"
 import {
   Dialog,
   DialogPortal,
@@ -14,6 +14,7 @@ import { Plus, Trash2, GripVertical, Loader2, Globe, ExternalLink, Bookmark, Unl
 import Link from "next/link"
 import type { ContentConfig, ContentField, NavItem, TextField, NavField, DynamicField, CustomListItem } from "@smart-blog/core/lib/types/content-config"
 import { FIELD_DEFINITIONS } from "@smart-blog/core/lib/field-registry"
+import { findUnusedConfigKeys } from "@smart-blog/core/lib/theme/unused-config"
 import type { ReusableTextLibrary } from "@smart-blog/core/lib/reusable-text"
 import { UrlCombobox, type UrlComboboxOption } from "@/components/admin/url-combobox"
 
@@ -281,6 +282,15 @@ export function ContentEditorDialog({
     return field.type.startsWith("dynamic-")
   }
 
+  // 孤儿字段：配置里有、但当前主题 HTML 里没有 data-content 节点消费。
+  // 这类字段可编辑、能保存，但前台/预览永远不显示修改值 —— 明确标注并禁用，
+  // 避免用户误以为「保存没生效」。htmlTemplate 在对话框生命周期内不变。
+  const unusedKeys = useMemo(
+    () => new Set(findUnusedConfigKeys(htmlTemplate, config)),
+    // config 的 key 集合才是关键；值变化不影响孤儿判定，但为简单起见跟随 config
+    [htmlTemplate, config]
+  )
+
   const globalTextFields = Object.entries(config).filter(
     ([, v]) => isTextConfig(v) && (v as TextField).source === "global"
   )
@@ -402,15 +412,21 @@ export function ContentEditorDialog({
                     {themeTextFields.map(([key, field]) => {
                       const tf = field as TextField
                       const bound = tf.source === "reusable-text" && !!tf.textKey
+                      const isUnused = unusedKeys.has(key)
                       const effValue =
                         bound && texts[tf.textKey ?? key] !== undefined
                           ? texts[tf.textKey ?? key]
                           : tf.value
                       const hasMatching = !bound && texts[key] !== undefined
                       return (
-                        <div key={key} className="rounded-lg border border-black/[0.08] bg-[#F9F9F8] px-3 py-2">
+                        <div key={key} className={`rounded-lg border px-3 py-2 ${isUnused ? "border-amber-200 bg-amber-50/60" : "border-black/[0.08] bg-[#F9F9F8]"}`}>
                           <div className="flex items-center justify-between gap-2">
-                            <label className="text-xs text-[#6B7280]">{tf.label}</label>
+                            <label className="flex items-center gap-1.5 text-xs text-[#6B7280]">
+                              {tf.label}
+                              {isUnused && (
+                                <span className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[10px] text-amber-800">当前主题未使用</span>
+                              )}
+                            </label>
                             <div className="flex items-center gap-1">
                               {bound ? (
                                 <Button
@@ -445,6 +461,11 @@ export function ContentEditorDialog({
                               )}
                             </div>
                           </div>
+                          {isUnused && (
+                            <p className="mt-1.5 rounded bg-amber-100/70 px-2 py-1 text-[11px] leading-relaxed text-amber-900">
+                              当前主题页面中没有对应位置使用这个字段（文本直接写在 HTML 里），因此修改它不会在预览和博客前台显示。请用「编辑 HTML」修改对应文字。
+                            </p>
+                          )}
                           {bound ? (
                             <>
                               <p className="mt-0.5 text-[11px] text-[#E5A83D]">
@@ -465,7 +486,8 @@ export function ContentEditorDialog({
                             <Input
                               value={effValue}
                               onChange={(e) => updateTextField(key, e.target.value)}
-                              className="mt-1.5 w-full"
+                              disabled={isUnused}
+                              className="mt-1.5 w-full disabled:cursor-not-allowed disabled:opacity-60"
                             />
                           )}
                           {!bound && Object.keys(texts).length > 0 && (
@@ -504,7 +526,12 @@ export function ContentEditorDialog({
                   </h3>
                   {navFields.map(([key, field]) => (
                     <div key={key} className="flex flex-col gap-2">
-                      <p className="text-xs text-[#6B7280]">{field.label}</p>
+                      <p className="flex items-center gap-1.5 text-xs text-[#6B7280]">
+                        {field.label}
+                        {unusedKeys.has(key) && (
+                          <span className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[10px] text-amber-800">当前主题未使用 · 改了前台不显示</span>
+                        )}
+                      </p>
                       {(field as NavField).items.map((item, idx) => (
                         <div key={idx} className="flex flex-col gap-1.5">
                           <div className="flex items-center gap-2">

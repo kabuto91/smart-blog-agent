@@ -103,9 +103,23 @@ function extractBrandTexts(itemTemplate: string): string[] {
     .filter(Boolean)
 }
 
+/**
+ * JSDOM 序列化会把片段套上 <html><head><body>。骨架/页面模板存的是片段，
+ * 直接写回完整文档会与外层容器嵌套（实测 merge 后出现两个 <head>）。
+ * 这里把序列化的文档拆回 head+body 内容，保持输入原本的片段形态。
+ */
+export function toHtmlFragment(html: string): string {
+  const match = html.match(
+    /^\s*<html[^>]*>\s*<head[^>]*>([\s\S]*?)<\/head>\s*<body[^>]*>([\s\S]*?)<\/body>\s*<\/html>\s*$/i
+  )
+  return match ? `${match[1]}${match[2]}` : html
+}
+
 export function extractContentConfig(
   html: string,
-  siteConfig?: Record<string, string>
+  siteConfig?: Record<string, string>,
+  /** 骨架生成写回 HTML 时开启：保留片段结构，避免套 <html> 文档外壳 */
+  options?: { fragment?: boolean }
 ): ExtractionResult {
   const dom = new JSDOM(html)
   const doc = dom.window.document
@@ -177,7 +191,9 @@ export function extractContentConfig(
     config[key] = extractNavField(el, key)
   }
 
-  return { htmlTemplate: dom.serialize(), contentConfig: config }
+  const serialized = dom.serialize()
+  const htmlTemplate = options?.fragment ? toHtmlFragment(serialized) : serialized
+  return { htmlTemplate, contentConfig: config }
 }
 
 function uniqueKey(base: string, used: Set<string>): string {

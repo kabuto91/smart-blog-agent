@@ -143,16 +143,65 @@ describe("ensureLayoutContract", () => {
     expect(out).not.toContain("margin-inline: auto !important")
   })
 
-  it("标签云居中兜底排除详情页正文标签，且保持低特异性", () => {
+  it("标签云兜底不再强制居中，只保留间距且排除详情页正文标签", () => {
     const out = ensureLayoutContract(LAYOUT)
     expect(out).toContain(
       ':where([data-page-host] [data-content-type="dynamic-tags"]:not([data-content="article-tags"])'
     )
     expect(out).toContain("[data-content-type=\"dynamic-categories\"]")
     expect(out).toContain("margin-bottom: 18px;")
-    expect(out).not.toMatch(
-      /^\[data-page-host\] \[data-content-type="dynamic-tags"\]/m
+    // 兜底 CSS 里不能再无条件注入 justify-content:center（左对齐标题会被推到中间）
+    const safetyStyle = new JSDOM(out).window.document.querySelector(
+      "style[data-theme-safety]"
+    )?.textContent ?? ""
+    expect(safetyStyle).not.toMatch(/justify-content:\s*center/i)
+    expect(safetyStyle).not.toMatch(/text-align:\s*center/i)
+  })
+
+  it("注入幂等的胶囊对齐脚本，跟随标题而非一律居中", () => {
+    const once = ensureLayoutContract(LAYOUT)
+    const twice = ensureLayoutContract(once)
+    const scripts = new JSDOM(twice).window.document.querySelectorAll(
+      "script[data-theme-taxonomy-align]"
     )
+    expect(scripts).toHaveLength(1)
+    // 脚本读取标题的 text-align，并按 center/right/默认映射 justify-content
+    const body = scripts[0].textContent ?? ""
+    expect(body).toContain("getComputedStyle(title).textAlign")
+    expect(body).toContain("flex-start")
+    expect(body).toContain(':not([data-content="article-tags"])')
+  })
+
+  it("胶囊对齐脚本实测：左对齐标题→flex-start，居中标题→center，article-tags 不参与", async () => {
+    // 真实场景：归档页双栏筛选区，标题左对齐，胶囊曾被兜底推到中间。
+    const html = `<!DOCTYPE html><html><head><style>
+      .left-title{text-align:left}.center-title{text-align:center}
+    </style></head><body>
+      <div data-page-host="">
+        <div><h2 class="left-title" data-content-type="text">分类</h2>
+          <div class="tag-list" data-content-type="dynamic-categories"></div></div>
+        <div><h2 class="center-title" data-content-type="text">标签</h2>
+          <div class="cloud" data-content-type="dynamic-tags"></div></div>
+        <div><h2 class="center-title" data-content-type="text">文章标签</h2>
+          <div class="article-tags" data-content="article-tags" data-content-type="dynamic-tags"></div></div>
+      </div>
+    </body></html>`
+    const fixed = ensureLayoutContract(html)
+    const dom = new JSDOM(fixed, { runScripts: "dangerously" })
+    await new Promise<void>((resolve) => {
+      if (dom.window.document.readyState === "complete") resolve()
+      else dom.window.addEventListener("load", () => resolve())
+    })
+    const doc = dom.window.document
+    const cats = doc.querySelector<HTMLElement>("[data-content-type='dynamic-categories']")!
+    const cloud = doc.querySelector<HTMLElement>(".cloud")!
+    const articleTags = doc.querySelector<HTMLElement>("[data-content='article-tags']")!
+    expect(cats.style.justifyContent).toBe("flex-start")
+    expect(cats.style.textAlign).toBe("left")
+    expect(cloud.style.justifyContent).toBe("center")
+    expect(cloud.style.textAlign).toBe("center")
+    // 详情页正文标签不在选择器范围内，保持原样（无 inline 对齐）
+    expect(articleTags.style.justifyContent).toBe("")
   })
 })
 

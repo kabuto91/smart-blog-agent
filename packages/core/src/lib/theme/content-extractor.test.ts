@@ -3,6 +3,7 @@ import { JSDOM } from "jsdom"
 import {
   mergeMissingNav,
   extractContentConfig,
+  toHtmlFragment,
   isDataDrivenNavHref,
   stripDataDrivenNavItems,
   stripHardCodedTaxonomyLinks,
@@ -508,5 +509,42 @@ describe("extractContentConfig 正文占位区卫生", () => {
     expect(contentConfig["h2-1"]).toBeUndefined() // article-body 容器内的 data-map 标题不被补标（有 data-content 祖先）
     const outer = Object.entries(contentConfig).find(([k, f]) => f.type === "text" && f.value === "容器外的正常文本")
     expect(outer).toBeTruthy()
+  })
+})
+describe("骨架页脚文本插槽写回（fragment 选项）", () => {
+  const SKELETON = `<style>.footer-mark{color:#fff}</style>
+<nav data-content="main-nav" data-content-type="nav-list"><a href="/blog" data-map="link"><span data-map="name">首页</span></a></nav>
+<div data-page-host=""></div>
+<footer>
+  <div class="footer-note"><p>POWERED BY RAIN &amp; XT</p><p>湿度友好 · 无伞勿扰</p></div>
+  <p class="footer-mark">▮▮▯ RAINING</p>
+</footer>`
+
+  it("补标记后保持片段结构，不套 <html> 外壳", () => {
+    const { htmlTemplate, contentConfig } = extractContentConfig(SKELETON, {}, { fragment: true })
+    expect(htmlTemplate).not.toMatch(/^\s*<html/i)
+    expect(htmlTemplate).not.toContain("<body>")
+    expect(htmlTemplate).toContain(".footer-mark{color:#fff}")
+    expect(htmlTemplate).toContain('data-page-host=""')
+    // 页脚三处硬编码文字都变成可配置插槽
+    expect(htmlTemplate).toContain('data-content="p" data-content-type="text"')
+    expect(htmlTemplate).toContain('data-content="p-2" data-content-type="text"')
+    expect(htmlTemplate).toContain('class="footer-mark" data-content="footer-mark" data-content-type="text"')
+    for (const key of ["p", "p-2", "footer-mark"]) {
+      expect(contentConfig[key]?.type).toBe("text")
+    }
+  })
+
+  it("二次提取幂等：不再新增 -2 后缀的孤儿字段", () => {
+    const first = extractContentConfig(SKELETON, {}, { fragment: true })
+    const second = extractContentConfig(first.htmlTemplate, {}, { fragment: true })
+    expect(second.htmlTemplate).toBe(first.htmlTemplate)
+    expect(Object.keys(second.contentConfig).sort()).toEqual(Object.keys(first.contentConfig).sort())
+  })
+
+  it("toHtmlFragment 只拆 JSDOM 生成的完整文档，片段原样返回", () => {
+    expect(toHtmlFragment("<div>a</div>")).toBe("<div>a</div>")
+    expect(toHtmlFragment("<html><head><style>a{}</style></head><body><p>x</p></body></html>"))
+      .toBe("<style>a{}</style><p>x</p>")
   })
 })

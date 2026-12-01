@@ -141,7 +141,20 @@ export default function ThemesPage() {
     }
   }
 
+  /** 读取 PATCH 失败原因，避免保存失败时静默无反馈（用户误以为"保存没生效"）。 */
+  async function readPatchError(res: Response): Promise<string> {
+    const data = (await res.json().catch(() => null)) as {
+      error?: string
+      blockers?: { scope: string; message: string }[]
+    } | null
+    const detail = (data?.blockers ?? [])
+      .map((b) => `- [${b.scope}] ${b.message}`)
+      .join("\n")
+    return `${data?.error ?? `保存失败（HTTP ${res.status}）`}${detail ? `\n${detail}` : ""}`
+  }
+
   async function handlePageSaved(themeId: string, page: ThemePage | null, html: string) {
+    setSaveError("")
     if (!page) {
       // 编辑共享布局
       const res = await fetch(`/api/themes/${themeId}`, {
@@ -149,7 +162,11 @@ export default function ThemesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ layoutHtml: html }),
       })
-      if (!res.ok) return
+      if (!res.ok) {
+        setHtmlEdit(null)
+        setSaveError(await readPatchError(res))
+        return
+      }
       const saved = await res.json()
       setThemes((prev) => prev.map((t) => (t.id === themeId ? saved : t)))
       setHtmlEdit(null)
@@ -169,13 +186,18 @@ export default function ThemesPage() {
         ],
       }),
     })
-    if (!res.ok) return
+    if (!res.ok) {
+      setHtmlEdit(null)
+      setSaveError(await readPatchError(res))
+      return
+    }
     const saved = await res.json()
     setThemes((prev) => prev.map((t) => (t.id === themeId ? saved : t)))
     setHtmlEdit(null)
   }
 
   async function handleConfigSaved(theme: Theme, page: ThemePage | null, config: ContentConfig) {
+    setSaveError("")
     // 页面级配置写入对应页面行，避免整体覆盖主题级（布局/导航）配置
     const body: Record<string, unknown> = page
       ? {
@@ -194,7 +216,12 @@ export default function ThemesPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     })
-    if (!res.ok) return
+    if (!res.ok) {
+      // 关闭对话框以露出页面顶部的错误提示条，否则提示会被弹窗遮挡
+      setConfigEdit(null)
+      setSaveError(await readPatchError(res))
+      return
+    }
     const saved = await res.json()
     setThemes((prev) => prev.map((t) => (t.id === theme.id ? saved : t)))
     setConfigEdit(null)

@@ -429,9 +429,13 @@ function checkTaxonomyClouds(
     )
     .map((b) => b.body)
     .join("\n")
-  if (!/(?:justify-content|text-align)\s*:\s*center/i.test(bodies)) {
+  // 对齐不再强制 center：胶囊应对齐同区块标题——标题居中才居中，
+  // 左对齐标题（侧栏/双栏筛选区）强写 center 反而会把胶囊推到中间错位。
+  // 渲染期 data-theme-taxonomy-align 脚本会读标题 computed text-align 修正，
+  // 这里只做「是否声明了对齐」的弱提示，避免误报左对齐设计。
+  if (!/(?:justify-content|text-align)\s*:/i.test(bodies)) {
     warnings.push(
-      "标签云/分类云缺少 justify-content:center（或 text-align:center）：标签会靠左、与居中的区块标题错位；渲染期会兜底居中，生成时应直接写对"
+      "标签云/分类云未声明对齐：请让胶囊对齐与同区块标题一致（居中标题写 justify-content:center，左对齐标题写 flex-start 或不写）；渲染期会按标题对齐自动修正"
     )
   }
   const mb = lastDecl(bodies, "margin-bottom")

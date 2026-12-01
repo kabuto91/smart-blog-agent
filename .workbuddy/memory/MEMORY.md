@@ -5,12 +5,16 @@
 > **写入约定**：日志 `YYYY-MM-DD.md` 按日追加（append-only，不改写历史）；每条新日志在本索引对应日期下补一行「主题 → 一句话结论」。待提炼为共享记忆的行在日志中行尾加 `#share`，由 `scripts/sync-shared-memory.ps1` 汇总候选清单，人工确认后才写入根 MEMORY.md。
 
 ## 2026-12-01
+- README 按最新内容重写（初始化 7 步 + 禁用 migrate dev + 腾讯云/Vercel 双部署 + 生图工具链）→ db:migrate 脚本同步改 deploy
 - 跨工具共享扩展：.workbuddy/memory 纳入共享配置（方案 A）→ 日志索引 + AGENTS.md 共享上下文协议 + sync-shared-memory.ps1，MEMORY ↔ Trae 漂移拉齐
 - 生图工具全链路（image_config 拆分 → image-gen.ts → generate_image 工具 → 主题/文章接入）→ 6 步全部落地，真实模型冒烟通过；后续切换硅基流动 Qwen/Qwen-Image
 - 修复工具序列化 400（StructuredTool 被包成普通对象丢字段）→ 工具实例原样传，回调从工厂选项进
 - 修复正文插图破图 → normalizeArticleImageUrls 兜底裸 UUID，渲染/预览统一调用
 - 掘金文章按项目文章提示词重写 → docs/juejin-article-langgraph-blog-theme.md
 - 合集编辑新增 AI 生成封面 → 勾选后点「生成封面」回填链接，用户确认后再保存
+- 修复归档页分类/标签胶囊被强制居中 → theme-safety 不再拍板对齐，改脚本跟随标题；三层一致，存量主题重部署即生效
+- 修复内容配置保存成功但前台没更新 → 孤儿字段（配置有 key 但 HTML 无 data-content 节点）标"未使用"并禁用；保存失败不再静默
+- 页脚硬编码文字改 data-content + 生成侧防复发 → 骨架节点写回 extractContentConfig 的 htmlTemplate(fragment)；存量主题三处页脚已迁移
 
 ## 2026-11-30
 - 文章编辑器布局改造（顶部折叠设置浮层 + 源码/预览 1:1 + 标签下拉 createPortal）→ 修复裁切/溢出，验证通过
